@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -34,20 +35,51 @@ const MAX_VIDEOS = 10000;
 
 // ---------- Persistência ----------
 
+// Lê um arquivo JSON. Se ele estiver estragado (ex.: o PC desligou no meio da gravação),
+// usa a cópia de segurança ".bak" feita na gravação anterior, em vez de deixar o app sem funcionar.
 function lerJson(arquivo, padrao) {
+  const ler = (caminho) => JSON.parse(fs.readFileSync(caminho, 'utf8').replace(/^﻿/, ''));
   try {
-    return JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+    return ler(arquivo);
   } catch (err) {
     if (err.code === 'ENOENT') return padrao;
-    throw err;
+    if (!(err instanceof SyntaxError)) throw err;
+    try {
+      const copia = ler(arquivo + '.bak');
+      // guarda o arquivo estragado (para não perder nada) e volta a usar a cópia boa
+      fs.copyFileSync(arquivo, `${arquivo}.estragado-${Date.now()}`);
+      fs.copyFileSync(arquivo + '.bak', arquivo);
+      console.error(`${path.basename(arquivo)} estava estragado; usando a cópia de segurança.`);
+      return copia;
+    } catch {
+      throw new Error(`O arquivo ${path.basename(arquivo)} está estragado e não há cópia de segurança. `
+        + 'Veja a pasta "data" do app.');
+    }
   }
 }
 
+// Grava de forma segura: escreve num arquivo temporário, força a gravação no disco e só então
+// troca pelo arquivo verdadeiro. O arquivo anterior fica guardado como ".bak".
 function gravarJson(arquivo, dados) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   const tmp = arquivo + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
-  fs.renameSync(tmp, arquivo); // escrita atômica: evita arquivo corrompido
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, JSON.stringify(dados, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (fs.existsSync(arquivo)) {
+    try { JSON.parse(fs.readFileSync(arquivo, 'utf8')); fs.copyFileSync(arquivo, arquivo + '.bak'); } catch { /* não guarda cópia de arquivo estragado */ }
+  }
+  // No Windows, o antivírus ou o OneDrive às vezes seguram o arquivo por um instante: tenta de novo.
+  for (let tentativa = 1; ; tentativa++) {
+    try { fs.renameSync(tmp, arquivo); return; } catch (err) {
+      if (tentativa >= 6 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * tentativa);
+    }
+  }
 }
 
 const carregar = () => lerJson(DATA_FILE, []);
@@ -212,10 +244,13 @@ async function procurarPastas(raizes = discos(), limiteMs = 90 * 1000) {
 }
 
 // Só toca arquivos que estão dentro de uma das pastas escolhidas.
+// No Windows, "D:\Videos" e "d:\videos" são a mesma pasta.
+const chaveCaminho = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+
 function dentroDasPastas(arquivo, pastas) {
-  const absoluto = path.resolve(arquivo);
+  const absoluto = chaveCaminho(arquivo);
   return pastas.some((p) => {
-    const base = path.resolve(p);
+    const base = chaveCaminho(p);
     return absoluto.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
   });
 }
@@ -247,12 +282,18 @@ function servirVideo(req, res, url) {
       'Accept-Ranges': 'bytes',
     });
     if (req.method === 'HEAD') return res.end();
-    return fs.createReadStream(arquivo, { start: inicio, end: fim }).pipe(res);
+    return enviarArquivo(arquivo, res, { start: inicio, end: fim });
   }
 
   res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(arquivo).pipe(res);
+  enviarArquivo(arquivo, res);
+}
+
+// pipeline fecha o arquivo quando o player para de pedir (pular, fechar) e não derruba o servidor
+// se o vídeo for apagado ou o HD desconectado no meio.
+function enviarArquivo(arquivo, res, opcoes) {
+  pipeline(fs.createReadStream(arquivo, opcoes), res, () => { /* conexão encerrada: nada a fazer */ });
 }
 
 // ---------- Validação ----------
@@ -344,9 +385,13 @@ function responderJson(res, status, corpo) {
 function lerCorpo(req) {
   return new Promise((resolve, reject) => {
     let dados = '';
+    req.setEncoding('utf8'); // não quebra letras acentuadas que chegam divididas em dois pedaços
     req.on('data', (parte) => {
       dados += parte;
-      if (dados.length > 5e6) reject(new Error('Requisição muito grande.'));
+      if (dados.length > 5e6) {
+        reject(new Error('Requisição muito grande.'));
+        req.destroy();
+      }
     });
     req.on('end', () => {
       try { resolve(dados ? JSON.parse(dados) : {}); }
@@ -365,7 +410,10 @@ const MIME = {
 };
 
 function servirArquivo(req, res) {
-  const caminhoUrl = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let caminhoUrl;
+  try { caminhoUrl = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch {
+    res.writeHead(400); return res.end('Endereço inválido');
+  }
   const relativo = caminhoUrl === '/' ? 'index.html' : caminhoUrl.slice(1);
   const arquivo = path.resolve(PUBLIC_DIR, relativo);
   if (!arquivo.startsWith(PUBLIC_DIR + path.sep)) {
@@ -402,10 +450,11 @@ function validarPastas(lista, atuais) {
     }
     const resolvida = path.resolve(pasta);
     // Pastas já salvas podem estar num HD desligado: continuam na lista. Novas precisam existir.
-    if (!atuais.includes(resolvida) && !pastaExiste(resolvida)) {
+    const jaSalva = atuais.some((a) => chaveCaminho(a) === chaveCaminho(resolvida));
+    if (!jaSalva && !pastaExiste(resolvida)) {
       throw new Error(`A pasta "${pasta}" não existe ou não pode ser aberta.`);
     }
-    if (!pastas.includes(resolvida)) pastas.push(resolvida);
+    if (!pastas.some((p) => chaveCaminho(p) === chaveCaminho(resolvida))) pastas.push(resolvida);
   }
   // Se uma pasta está dentro de outra da lista, ela é desnecessária (os vídeos já aparecem).
   return pastas.filter((p) => !pastas.some((outra) => outra !== p && dentroDasPastas(p, [outra])));
@@ -425,6 +474,19 @@ async function tratarConfig(req, res) {
     return responderJson(res, 200, configParaApp(config));
   }
   return responderJson(res, 405, { erro: 'Método não permitido.' });
+}
+
+// Guarda a lista de vídeos por alguns segundos: abrir a Galeria, as Playlists e o formulário
+// em seguida não precisa ler as pastas de novo a cada vez.
+let cacheVideos = { chave: '', quando: 0, lista: null };
+async function listarVideosComCache(pastas) {
+  const chave = JSON.stringify(pastas);
+  if (cacheVideos.lista && cacheVideos.chave === chave && Date.now() - cacheVideos.quando < 10 * 1000) {
+    return cacheVideos.lista;
+  }
+  const lista = await listarVideos(pastas);
+  cacheVideos = { chave, quando: Date.now(), lista };
+  return lista;
 }
 
 let procurando = null; // uma busca por vez, mesmo que o botão seja clicado de novo
@@ -468,7 +530,7 @@ async function tratarApi(req, res, url) {
     if (partes[1] === 'config' && partes.length === 2) return await tratarConfig(req, res);
 
     if (partes[1] === 'videos' && partes.length === 2 && req.method === 'GET') {
-      return responderJson(res, 200, await listarVideos(carregarConfig().pastas));
+      return responderJson(res, 200, await listarVideosComCache(carregarConfig().pastas));
     }
 
     if (partes[1] === 'procurar-pastas' && partes.length === 2 && req.method === 'POST') {

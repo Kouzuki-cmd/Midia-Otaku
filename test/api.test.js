@@ -326,3 +326,58 @@ test('procura pastas com vídeos no PC', async () => {
     { caminho: path.join(procuraDir, 'Videos', 'Anime'), quantidade: 3 },
   ]);
 });
+
+test('endereço malformado não derruba o servidor', async () => {
+  const r = await fetch(`${RAIZ}/%E0%A4%A`);
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual((await fetch(`${RAIZ}/api/ping`)).status, 204);
+});
+
+test('gravação guarda cópia .bak e arquivo estragado é recuperado dela', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'midias-estragado-'));
+  const bom = [{ id: 'x', titulo: 'Salvo', tipo: 'filme', status: 'concluido', nota: 80, episodioAtual: null,
+    totalEpisodios: null, capaUrl: '', arquivos: [], generos: [] }];
+  fs.writeFileSync(path.join(dir, 'midias.json.bak'), JSON.stringify(bom));
+  fs.writeFileSync(path.join(dir, 'midias.json'), '[{"id": "x", "titulo": "Sal'); // cortado no meio
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ escalaNota: 100, pastas: [] }));
+  const filho = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT: '3997', DATA_DIR: dir },
+  });
+  try {
+    await new Promise((resolve) => filho.stdout.once('data', resolve));
+    let r = await req('GET', 'http://127.0.0.1:3997/api/midias');
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(r.corpo.map((m) => m.titulo), ['Salvo']);
+    assert.ok(fs.readdirSync(dir).some((n) => n.startsWith('midias.json.estragado-')), 'guarda o arquivo estragado');
+
+    // uma gravação nova guarda a versão anterior (boa) como .bak
+    r = await req('PUT', 'http://127.0.0.1:3997/api/midias/x', { ...bom[0], titulo: 'Novo' });
+    assert.strictEqual(r.status, 200);
+    const bak = JSON.parse(fs.readFileSync(path.join(dir, 'midias.json.bak'), 'utf8'));
+    assert.strictEqual(bak[0].titulo, 'Salvo');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'midias.json'), 'utf8'))[0].titulo, 'Novo');
+    assert.ok(!fs.existsSync(path.join(dir, 'midias.json.tmp')));
+  } finally {
+    filho.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('acentos chegam inteiros mesmo divididos no meio da letra', async () => {
+  const corpo = Buffer.from(JSON.stringify({ titulo: 'Ação Ç', tipo: 'filme', status: 'quero_ver' }));
+  const meio = corpo.indexOf(Buffer.from('ç')) + 1; // corta no meio dos 2 bytes do "ç"
+  const http = require('node:http');
+  const resposta = await new Promise((resolve, reject) => {
+    const r = http.request(BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+      let texto = '';
+      res.setEncoding('utf8');
+      res.on('data', (p) => { texto += p; });
+      res.on('end', () => resolve(JSON.parse(texto)));
+    });
+    r.on('error', reject);
+    r.write(corpo.subarray(0, meio));
+    setTimeout(() => r.end(corpo.subarray(meio)), 50);
+  });
+  assert.strictEqual(resposta.titulo, 'Ação Ç');
+  await req('DELETE', `${BASE}/${resposta.id}`);
+});

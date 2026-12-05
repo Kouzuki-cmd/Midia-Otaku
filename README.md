@@ -86,8 +86,13 @@ $env:PORT = 8080; npm start
 
 ## Onde ficam os dados
 
-Tudo fica na pasta `data/`: `midias.json` (seus itens) e `config.json` (pastas de vídeos e se o hentai aparece).
-Para fazer backup, basta copiar essa pasta. Ela não é enviada para o Git (está no `.gitignore`).
+Tudo fica na pasta `data/`: `midias.json` (seus itens), `playlists.json` e `config.json`
+(pastas de vídeos e se o hentai aparece). Para fazer backup, basta copiar essa pasta.
+Ela não é enviada para o Git (está no `.gitignore`).
+
+A cada gravação, o app guarda a versão anterior de cada arquivo como `.bak`. Se um arquivo estragar
+(por exemplo, se o PC desligar no meio da gravação), o app volta sozinho para essa cópia e guarda
+o arquivo estragado ao lado, com `estragado` no nome.
 
 > Notas antigas, da época em que a escala era de 1 a 10, são convertidas sozinhas para a escala nova na primeira vez que o app abre (7 → 70).
 

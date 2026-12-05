@@ -1,0 +1,14 @@
+# Fim de linha padronizado: evita arquivos "diferentes" só por causa do Windows.
+* text=auto eol=lf
+
+# Scripts do Windows precisam de CRLF para funcionar direito no cmd/PowerShell.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Arquivos binários: nunca mexer.
+*.ico binary
+*.png binary
+*.jpg binary
+*.webm binary
+*.mp4 binary

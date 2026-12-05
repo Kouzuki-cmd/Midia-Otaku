@@ -47,6 +47,12 @@ const form = $('#formulario');
 const erroForm = $('#erro-form');
 const camposEpisodios = $('#campos-episodios');
 
+// Espera a pessoa parar de digitar um instante antes de refazer listas grandes (evita travadinhas).
+function aposDigitar(funcao, espera = 120) {
+  let timer;
+  return () => { clearTimeout(timer); timer = setTimeout(funcao, espera); };
+}
+
 const ordemNatural = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
 const nomeArquivo = (caminho) => caminho.split(/[\\/]/).pop();
 const urlVideo = (caminho) => `/video?c=${encodeURIComponent(caminho)}`;
@@ -69,10 +75,15 @@ const midiaVisivel = (m) => mostrandoHentai() || m.tipo !== 'hentai';
 const midiasVisiveis = () => midias.filter(midiaVisivel);
 
 // Com o hentai escondido, some também o vídeo ligado a um item hentai ou que fica numa pasta "Hentai".
+let cacheHentai = { midias: null, caminhos: new Set() };
 function videoOculto(caminho) {
   if (mostrandoHentai()) return false;
-  if (caminho.split(/[\\/]/).some((parte) => /hentai/i.test(parte))) return true;
-  return midias.some((m) => m.tipo === 'hentai' && (m.arquivos ?? []).includes(caminho));
+  if (/hentai/i.test(caminho)) return true;
+  // Monta a lista de vídeos ligados a itens hentai só quando a biblioteca muda (fica rápido com muitos vídeos).
+  if (cacheHentai.midias !== midias) {
+    cacheHentai = { midias, caminhos: new Set(midias.filter((m) => m.tipo === 'hentai').flatMap((m) => m.arquivos ?? [])) };
+  }
+  return cacheHentai.caminhos.has(caminho);
 }
 const videosVisiveis = () => videos.filter((v) => !videoOculto(v.caminho));
 
@@ -217,7 +228,8 @@ function atualizarItem(m, obterMudancas) {
     if (!mudancas) return;
     const atualizado = await api('PUT', '/api/midias/' + encodeURIComponent(m.id), { ...atual, ...mudancas });
     const indice = midias.findIndex((item) => item.id === m.id);
-    if (indice !== -1) midias[indice] = atualizado;
+    // Lista nova (em vez de mudar a antiga) para os caches perceberem a mudança.
+    if (indice !== -1) midias = midias.map((item, i) => (i === indice ? atualizado : item));
     renderizar();
   });
   filaAtualizacoes = operacao.catch(() => {});
@@ -941,7 +953,7 @@ async function abrirGaleria() {
 }
 
 $('#galeria-fechar').onclick = () => galeria.close();
-$('#galeria-busca').addEventListener('input', renderizarGaleria);
+$('#galeria-busca').addEventListener('input', aposDigitar(renderizarGaleria));
 
 // ---------- Playlists ----------
 // Uma playlist guarda "itens": obras da Biblioteca ({ tipo: 'obra', id }), como a "Minha lista"
@@ -1064,14 +1076,14 @@ function renderizarPlaylistAtual() {
     const subir = criar('button', 'btn pequeno', '↑');
     subir.setAttribute('aria-label', 'Mover ' + titulo + ' para cima');
     subir.disabled = i === 0;
-    subir.onclick = () => moverNaPlaylist(p, i, -1);
+    subir.onclick = () => moverNaPlaylist(p, item, -1);
     const descer = criar('button', 'btn pequeno', '↓');
     descer.setAttribute('aria-label', 'Mover ' + titulo + ' para baixo');
     descer.disabled = i === p.itens.length - 1;
-    descer.onclick = () => moverNaPlaylist(p, i, 1);
+    descer.onclick = () => moverNaPlaylist(p, item, 1);
     const tirar = criar('button', 'btn pequeno perigo', '✕');
     tirar.setAttribute('aria-label', 'Tirar ' + titulo + ' da playlist');
-    tirar.onclick = () => alterarItensPlaylist(p, itensAtuais(p).filter((_, j) => j !== i));
+    tirar.onclick = () => alterarItensPlaylist(p, (itens) => itens.filter((x) => chaveItem(x) !== chaveItem(item)));
     li.append(criar('span', 'numero', String(i + 1)), tocarDaqui, miniCapa(m), nomeItem, subir, descer, tirar);
     return li;
   }).filter(Boolean));
@@ -1087,7 +1099,7 @@ function renderizarPlaylistAtual() {
     const li = criar('li');
     const adicionar = criar('button', 'btn pequeno', '＋');
     adicionar.setAttribute('aria-label', `Adicionar ${m.titulo} à playlist`);
-    adicionar.onclick = () => alterarItensPlaylist(p, [...itensAtuais(p), itemObra(m)]);
+    adicionar.onclick = () => alterarItensPlaylist(p, (itens) => [...itens, itemObra(m)]);
     const nomeObra = criar('span', 'nome-video');
     nomeObra.append(criar('strong', '', m.titulo), criar('span', 'detalhe', ' · ' + textoEpisodios(m)));
     li.append(adicionar, miniCapa(m), nomeObra);
@@ -1108,7 +1120,7 @@ function renderizarPlaylistAtual() {
     const li = criar('li');
     const adicionar = criar('button', 'btn pequeno', '＋');
     adicionar.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
-    adicionar.onclick = () => alterarItensPlaylist(p, [...itensAtuais(p), itemVideo(v.caminho)]);
+    adicionar.onclick = () => alterarItensPlaylist(p, (itens) => [...itens, itemVideo(v.caminho)]);
     const nomeVideo = criar('span', 'nome-video', caminhoCurto(v.caminho));
     nomeVideo.title = v.caminho;
     li.append(adicionar, nomeVideo, criar('span', 'detalhe', formatarTamanho(v.tamanho)));
@@ -1124,27 +1136,34 @@ function renderizarPlaylists() {
   renderizarPlaylistAtual();
 }
 
-async function alterarItensPlaylist(p, novosItens) {
-  try {
-    await salvarPlaylist(p, { itens: novosItens });
-    renderizarPlaylists();
-  } catch (err) {
-    notificar('Não foi possível salvar a playlist: ' + err.message);
-  }
+// As mudanças na playlist são salvas uma de cada vez, sempre em cima da versão mais nova.
+// Assim, vários cliques rápidos (adicionar, tirar, mover) não se atropelam.
+let filaPlaylists = Promise.resolve();
+function alterarItensPlaylist(p, transformar) {
+  filaPlaylists = filaPlaylists.then(async () => {
+    const atual = playlists.find((x) => x.id === p.id);
+    if (!atual) return;
+    try {
+      await salvarPlaylist(atual, { itens: transformar([...atual.itens]) });
+    } catch (err) {
+      notificar('Não foi possível salvar a playlist: ' + err.message);
+    }
+    if (dialogoPlaylists.open) renderizarPlaylists();
+  });
+  return filaPlaylists;
 }
 
-function moverNaPlaylist(p, i, direcao) {
-  const lista = [...itensAtuais(p)];
-  // Pula itens escondidos, para o botão sempre mover em relação ao vizinho que aparece na tela.
-  let j = i + direcao;
-  while (j >= 0 && j < lista.length && !itemVisivel(lista[j])) j += direcao;
-  if (j < 0 || j >= lista.length) return;
-  [lista[i], lista[j]] = [lista[j], lista[i]];
-  alterarItensPlaylist(p, lista);
+function moverNaPlaylist(p, item, direcao) {
+  alterarItensPlaylist(p, (lista) => {
+    const i = lista.findIndex((x) => chaveItem(x) === chaveItem(item));
+    // Pula itens escondidos, para o botão sempre mover em relação ao vizinho que aparece na tela.
+    let j = i + direcao;
+    while (j >= 0 && j < lista.length && !itemVisivel(lista[j])) j += direcao;
+    if (i === -1 || j < 0 || j >= lista.length) return lista;
+    [lista[i], lista[j]] = [lista[j], lista[i]];
+    return lista;
+  });
 }
-
-// Versão mais recente da playlist (para os botões montarem a nova lista).
-const itensAtuais = (p) => (playlists.find((x) => x.id === p.id) ?? p).itens;
 
 // Um item só toca se tiver vídeo: obra com vídeos ligados ou vídeo avulso.
 function podeTocar(item) {
@@ -1216,7 +1235,7 @@ $('#playlist-nome').addEventListener('change', renomearPlaylist);
 $('#playlist-nome').addEventListener('keydown', (evento) => {
   if (evento.key === 'Enter') { evento.preventDefault(); evento.target.blur(); }
 });
-$('#playlist-busca').addEventListener('input', renderizarPlaylistAtual);
+$('#playlist-busca').addEventListener('input', aposDigitar(renderizarPlaylistAtual));
 $('#playlist-tocar').onclick = () => {
   const p = playlists.find((x) => x.id === playlistAtualId);
   if (p) tocarPlaylist(p);
@@ -1473,7 +1492,7 @@ $('#genero-novo').addEventListener('keydown', (evento) => {
   if (evento.key === 'Enter') { evento.preventDefault(); adicionarGeneroDigitado(); }
 });
 filtroGenero.addEventListener('change', renderizar);
-$('#arquivos-busca').addEventListener('input', renderizarArquivos);
+$('#arquivos-busca').addEventListener('input', aposDigitar(renderizarArquivos));
 $('#arquivos-todos').onclick = () => {
   for (const c of JSON.parse($('#arquivos-lista').dataset.visiveis || '[]')) selecionados.add(c);
   renderizarArquivos();
