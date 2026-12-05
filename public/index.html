@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mídia Perigosa</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topo">
+    <h1>🎬 Mídia Perigosa</h1>
+    <button id="btn-adicionar" class="btn primario">+ Adicionar</button>
+  </header>
+
+  <section class="filtros">
+    <input id="busca" type="search" placeholder="Buscar por título..." aria-label="Buscar por título">
+    <select id="filtro-tipo" aria-label="Filtrar por tipo">
+      <option value="">Todos os tipos</option>
+      <option value="filme">Filmes</option>
+      <option value="serie">Séries</option>
+      <option value="anime">Animes</option>
+    </select>
+    <select id="filtro-status" aria-label="Filtrar por status">
+      <option value="">Todos os status</option>
+      <option value="quero_ver">Quero ver</option>
+      <option value="assistindo">Assistindo</option>
+      <option value="concluido">Concluído</option>
+      <option value="abandonado">Abandonado</option>
+    </select>
+    <span id="contador" class="contador"></span>
+  </section>
+
+  <main>
+    <div id="lista" class="grade"></div>
+    <p id="vazio" class="vazio" hidden></p>
+  </main>
+
+  <dialog id="dialogo">
+    <form id="formulario" method="dialog">
+      <h2 id="titulo-dialogo">Adicionar mídia</h2>
+      <label>Título *
+        <input name="titulo" required maxlength="200">
+      </label>
+      <div class="linha">
+        <label>Tipo
+          <select name="tipo">
+            <option value="filme">Filme</option>
+            <option value="serie">Série</option>
+            <option value="anime">Anime</option>
+          </select>
+        </label>
+        <label>Status
+          <select name="status">
+            <option value="quero_ver">Quero ver</option>
+            <option value="assistindo">Assistindo</option>
+            <option value="concluido">Concluído</option>
+            <option value="abandonado">Abandonado</option>
+          </select>
+        </label>
+        <label>Nota (1–10)
+          <input name="nota" type="number" min="1" max="10" step="1" placeholder="—">
+        </label>
+      </div>
+      <div class="linha" id="campos-episodios">
+        <label>Episódio atual
+          <input name="episodioAtual" type="number" min="0" step="1">
+        </label>
+        <label>Total de episódios
+          <input name="totalEpisodios" type="number" min="1" step="1">
+        </label>
+      </div>
+      <label>URL da capa
+        <input name="capaUrl" type="url" placeholder="https://...">
+      </label>
+      <p id="erro-form" class="erro" hidden></p>
+      <div class="acoes">
+        <button type="button" id="btn-cancelar" class="btn">Cancelar</button>
+        <button type="submit" class="btn primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

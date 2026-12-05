@@ -1,0 +1,14 @@
+{
+  "name": "app-midia-perigosa",
+  "version": "1.0.0",
+  "description": "App simples para gerenciar filmes, séries e animes",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
