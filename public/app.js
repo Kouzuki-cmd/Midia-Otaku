@@ -504,17 +504,49 @@ function abrirPlayerItem(m) {
   }
 }
 
+// Com vários vídeos (série, anime ou pasta), o player abre mostrando a lista de episódios
+// e só começa a tocar quando a pessoa escolher. Com um vídeo só, toca direto.
 function abrirPlayer({ item = null, fila, indice = 0, titulo }) {
-  tocando = { item, fila, indice, chave: '' };
+  tocando = { item, fila, indice, chave: '', escolhendo: fila.length > 1 };
   $('#player-titulo').textContent = titulo;
   player.showModal();
-  tocar(indice);
+  if (tocando.escolhendo) mostrarEscolha();
+  else tocar(indice);
+}
+
+function mostrarModoEscolha(escolhendo) {
+  tocando.escolhendo = escolhendo;
+  $('#player-escolha').hidden = !escolhendo;
+  video.hidden = escolhendo;
+  $('.player-controles').hidden = escolhendo;
+}
+
+function mostrarEscolha() {
+  limparContagem();
+  restaurado = false;
+  video.pause();
+  video.removeAttribute('src'); // garante que nenhum vídeo anterior continue tocando escondido
+  video.load();
+  mostrarModoEscolha(true);
+  $('#player-erro').hidden = true;
+  const { fila, indice, item } = tocando;
+  const vistos = item?.tipo === 'filme' ? 0 : Math.min(item?.episodioAtual ?? 0, fila.length);
+  $('#escolha-progresso').textContent = item
+    ? `${fila.length} episódios · ${vistos} ${vistos === 1 ? 'visto' : 'vistos'}`
+    : `${fila.length} vídeos nesta pasta`;
+  const continuar = $('#player-continuar');
+  const rotulo = item && vistos > 0 ? '▶ Continuar: ' : '▶ Começar: ';
+  continuar.textContent = rotulo + nomeArquivo(fila[indice]);
+  continuar.onclick = () => tocar(indice);
+  renderizarListaPlayer();
+  continuar.focus();
 }
 
 function tocar(indice) {
   if (!tocando || indice < 0 || indice >= tocando.fila.length) return;
   guardarPosicao();
   limparContagem();
+  mostrarModoEscolha(false);
   tocando.indice = indice;
   const caminho = tocando.fila[indice];
   tocando.chave = chavePosicao(caminho);
@@ -544,13 +576,17 @@ function renderizarListaPlayer() {
     botao.title = caminho;
     botao.dataset.indice = indice;
     if (visto) botao.setAttribute('aria-label', 'Visto: ' + nomeArquivo(caminho));
-    if (indice === tocando.indice) botao.setAttribute('aria-current', 'true');
+    if (indice === tocando.indice) {
+      // Na escolha, só destaca o episódio sugerido; tocando, marca o atual.
+      if (tocando.escolhendo) botao.classList.add('sugerido');
+      else botao.setAttribute('aria-current', 'true');
+    }
     botao.onclick = () => tocar(indice);
     li.append(botao);
     return li;
   }));
   if (foco !== null) listaEl.children[foco]?.firstElementChild.focus();
-  else listaEl.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  else listaEl.querySelector('[aria-current], .sugerido')?.scrollIntoView({ block: 'nearest' });
 }
 
 video.addEventListener('loadedmetadata', () => {
@@ -795,6 +831,7 @@ document.addEventListener('keydown', (evento) => {
   if (evento.target.closest?.('input, select, textarea, [contenteditable]')) return;
   const tecla = evento.key.toLowerCase();
   if (player.open) {
+    if (tocando?.escolhendo) return; // na lista de episódios, os atalhos do vídeo não valem
     if (tecla === ' ' && !evento.target.closest?.('button, video')) {
       evento.preventDefault();
       if (video.paused) video.play().catch(() => {});

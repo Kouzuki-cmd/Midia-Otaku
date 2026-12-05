@@ -140,6 +140,22 @@ input[type="checkbox"] { min-height: 0; accent-color: #ad4386; }
 .player-lista { width: min(27%, 280px); max-height: 67vh; overflow: auto; margin: 0; padding: 5px; list-style: none; }
 .player-lista .btn { width: 100%; margin-bottom: 5px; text-align: left; overflow-wrap: anywhere; }
 .player-lista [aria-current] { border-color: var(--destaque); }
+.player-lista .sugerido { border-color: var(--destaque); border-style: dashed; }
+.player-escolha {
+  min-height: min(40vh, 360px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  background: #000;
+  border-radius: 9px;
+}
+.player-escolha .escolha-titulo { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.player-escolha .detalhe { margin: 0; }
+.player-escolha .btn { max-width: 100%; overflow-wrap: anywhere; }
 .largura-total { width: 100%; margin-bottom: 12px; }
 .galeria-lista { max-height: 65vh; overflow: auto; padding: 4px; }
 .grupo-galeria { margin-bottom: 12px; padding: 12px; border: 1px solid var(--borda); border-radius: 12px; }

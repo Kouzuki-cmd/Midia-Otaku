@@ -140,6 +140,11 @@
     </div>
     <div class="player-corpo">
       <div class="player-video">
+        <div id="player-escolha" class="player-escolha" hidden>
+          <p class="escolha-titulo">Escolha um episódio na lista para começar</p>
+          <p id="escolha-progresso" class="detalhe"></p>
+          <button type="button" id="player-continuar" class="btn primario"></button>
+        </div>
         <video id="video" controls preload="metadata"></video>
         <p id="player-erro" role="alert" class="erro" hidden></p>
         <div id="contagem-player" class="contagem-player" hidden>
