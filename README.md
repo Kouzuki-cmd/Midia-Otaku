@@ -155,3 +155,5 @@ npm test
 
 O servidor só aceita conexões do próprio computador (`127.0.0.1`), então outras pessoas na rede não conseguem acessar seus dados nem seus vídeos.
 O app também só entrega arquivos de vídeo que estejam dentro das pastas de vídeos escolhidas.
+Sites da internet também não conseguem usar o app escondido: o servidor recusa pedidos que vêm de outros sites,
+não deixa o app ser aberto dentro de outra página e não deixa outros sites embutirem seus vídeos, capas ou dados.

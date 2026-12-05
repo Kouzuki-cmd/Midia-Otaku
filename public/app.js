@@ -770,6 +770,7 @@ async function escolherNoPc(modo) {
     status.textContent = novos
       ? `✓ ${novos} ${novos === 1 ? 'vídeo ligado' : 'vídeos ligados'} a esta obra. É só salvar.`
       : 'Esses vídeos já estavam ligados a esta obra.';
+    if (r.incompleto) status.textContent += ' A pasta é muito grande: nem todos os vídeos entraram. Escolha uma pasta mais específica.';
     await carregarVideos();
     if (dialogo.open) {
       $('#arquivos-manual').open = true; // mostra os vídeos marcados (eles vêm primeiro na lista)
@@ -1515,6 +1516,7 @@ async function alternarMinhaLista(m) {
     ? itens.filter((i) => !(i.tipo === 'obra' && i.id === m.id))
     : [...itens, itemObra(m)]));
   if (naObra && dialogoObra.open) $('#obra-botoes [data-foco="obra-lista"]')?.focus();
+  if (naMinhaLista(m) === tinha) return; // não salvou (o erro já foi avisado)
   notificar(tinha ? `“${m.titulo}” saiu da Minha lista.` : `“${m.titulo}” entrou na Minha lista.`);
 }
 

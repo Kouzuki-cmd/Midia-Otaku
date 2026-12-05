@@ -405,8 +405,11 @@ function responderJson(res, status, corpo) {
   res.end(corpo === undefined ? '' : JSON.stringify(corpo));
 }
 
+// O corpo é lido uma vez só e guardado: tratarApi lê antes de qualquer arquivo de dados ser aberto,
+// assim dois pedidos ao mesmo tempo nunca gravam um por cima do outro com uma cópia velha.
 function lerCorpo(req) {
-  return new Promise((resolve, reject) => {
+  if (req.corpoLido) return req.corpoLido;
+  req.corpoLido = new Promise((resolve, reject) => {
     let dados = '';
     req.setEncoding('utf8'); // não quebra letras acentuadas que chegam divididas em dois pedaços
     req.on('data', (parte) => {
@@ -422,6 +425,7 @@ function lerCorpo(req) {
     });
     req.on('error', reject);
   });
+  return req.corpoLido;
 }
 
 const MIME = {
@@ -444,9 +448,11 @@ function servirArquivo(req, res) {
   }
   fs.readFile(arquivo, (err, conteudo) => {
     if (err) { res.writeHead(404); return res.end('Não encontrado'); }
+    const tipo = MIME[path.extname(arquivo)] || 'application/octet-stream';
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(arquivo)] || 'application/octet-stream',
+      'Content-Type': tipo,
       'Cache-Control': 'no-cache',
+      ...(tipo.startsWith('text/html') ? { 'Content-Security-Policy': POLITICA_PAGINA } : {}),
     });
     res.end(conteudo);
   });
@@ -761,13 +767,15 @@ async function escolherVideos(req, res) {
 
   const encontrados = new Map();
   let pastaBase;
+  let incompleto = false;
   if (modo === 'pasta') {
     pastaBase = escolhidos[0];
     if (!pastaExiste(pastaBase)) throw new Error('Não foi possível abrir essa pasta.');
-    await percorrer(pastaBase, async (pasta, e) => {
+    // Uma pasta enorme (um disco inteiro, por exemplo) não pode travar o app: no máximo 20 s.
+    incompleto = !(await percorrer(pastaBase, async (pasta, e) => {
       const caminho = path.join(pasta, e.name);
       encontrados.set(caminho, { caminho, nome: e.name, pasta, tamanho: await tamanhoDe(caminho) });
-    }, { parar: () => encontrados.size >= MAX_VIDEOS });
+    }, { parar: () => encontrados.size >= MAX_VIDEOS, limiteMs: 20 * 1000 }));
   } else {
     for (const caminho of escolhidos) {
       if (!ehVideo(caminho)) continue;
@@ -790,7 +798,7 @@ async function escolherVideos(req, res) {
   config.ultimaEscolha = modo === 'pasta' ? path.dirname(pastaBase) : pastaBase;
   gravarJson(CONFIG_FILE, config);
 
-  return responderJson(res, 200, { videos, pasta: pastaBase, pastasAdicionadas: faltando });
+  return responderJson(res, 200, { videos, pasta: pastaBase, pastasAdicionadas: faltando, incompleto });
 }
 
 async function definirWallpaper(req, res) {
@@ -808,6 +816,7 @@ async function tratarApi(req, res, url) {
   const partes = url.pathname.split('/').filter(Boolean); // ['api','midias',id?]
 
   try {
+    if (req.method === 'POST' || req.method === 'PUT') await lerCorpo(req);
     if (partes[1] === 'config' && partes.length === 2) return await tratarConfig(req, res);
 
     if (partes[1] === 'videos' && partes.length === 2 && req.method === 'GET') {
@@ -907,7 +916,33 @@ function pedidoPermitido(req) {
   return /^http:\/\//i.test(origem) && ENDERECOS_DO_APP.has(origem.slice(7).toLowerCase());
 }
 
+// Proteções em todas as respostas:
+// - nenhum outro site pode mostrar o app dentro de uma moldura invisível e enganar você a clicar (clickjacking);
+// - nenhum outro site pode embutir seus vídeos, miniaturas, wallpapers ou dados (nem para descobrir o que você tem);
+// - o navegador não "adivinha" o tipo de um arquivo.
+function cabecalhosDeSeguranca(res) {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+// Na página: só roda o código do próprio app; fala só com o próprio app e com as buscas de capa.
+const POLITICA_PAGINA = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  'img-src * data: blob:', // capas podem vir de qualquer site (é você quem cola a URL)
+  "media-src 'self' blob:",
+  "connect-src 'self' https://graphql.anilist.co https://api.tvmaze.com",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 const servidor = http.createServer((req, res) => {
+  cabecalhosDeSeguranca(res);
   if (!pedidoPermitido(req)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('Pedido recusado.');

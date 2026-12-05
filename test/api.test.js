@@ -552,3 +552,35 @@ test('escolher vídeos pela janela do Windows (simulado)', async () => {
   assert.deepStrictEqual(r.corpo.pastasAdicionadas, []);
 });
 const urlVideoEscolha = (c) => `${RAIZ}/video?c=${encodeURIComponent(c)}`;
+
+test('cabeçalhos de segurança (moldura, embutir e política da página)', async () => {
+  const pagina = await fetch(`${RAIZ}/`);
+  assert.strictEqual(pagina.headers.get('x-frame-options'), 'DENY');
+  assert.strictEqual(pagina.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.strictEqual(pagina.headers.get('x-content-type-options'), 'nosniff');
+  const politica = pagina.headers.get('content-security-policy') ?? '';
+  assert.match(politica, /frame-ancestors 'none'/);
+  assert.match(politica, /script-src 'self'/);
+  // a API e os arquivos também não podem ser embutidos por outros sites
+  const api = await fetch(BASE);
+  assert.strictEqual(api.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.strictEqual(api.headers.get('x-frame-options'), 'DENY');
+});
+
+test('gravações ao mesmo tempo não se apagam', async () => {
+  const antes = (await req('GET', BASE)).corpo.length;
+  const criados = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+    req('POST', BASE, { titulo: 'Simultâneo ' + i, tipo: 'anime', status: 'quero_ver' })));
+  assert.ok(criados.every((r) => r.status === 201));
+  const depois = (await req('GET', BASE)).corpo;
+  assert.strictEqual(depois.length, antes + 20);
+  // playlists: várias mudanças juntas na mesma lista também ficam todas
+  const ids = criados.map((r) => r.corpo.id);
+  const pls = await Promise.all(ids.slice(0, 10).map((id, i) =>
+    req('POST', `${RAIZ}/api/playlists`, { nome: 'Lista ' + i, itens: [{ tipo: 'obra', id }] })));
+  assert.ok(pls.every((r) => r.status === 201));
+  const todas = (await req('GET', `${RAIZ}/api/playlists`)).corpo;
+  assert.strictEqual(todas.filter((p) => p.nome.startsWith('Lista ')).length, 10);
+  for (const p of pls) await req('DELETE', `${RAIZ}/api/playlists/${p.corpo.id}`);
+  for (const id of ids) await req('DELETE', `${BASE}/${id}`);
+});
