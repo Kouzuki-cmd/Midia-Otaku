@@ -31,18 +31,57 @@ const ordemNatural = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
 const nomeArquivo = (caminho) => caminho.split('/').pop();
 const urlVideo = (caminho) => `/video?c=${encodeURIComponent(caminho)}`;
 
+
+const statusIcones = { quero_ver: '◷', assistindo: '▶', concluido: '✓', abandonado: '⊘' };
+const ordem = $('#ordenacao');
+let carregado = false;
+let offline = false;
+let reconexao;
+let carregamento;
+function ler(chave) {
+  try { return localStorage.getItem('midia:' + chave); } catch { return null; }
+}
+function guardar(chave, valor) {
+  try { localStorage.setItem('midia:' + chave, valor); } catch { /* armazenamento indisponível */ }
+}
+let modoLista = ler('lista') === 'true';
+
+function notificar(texto) {
+  const janela = [...document.querySelectorAll('dialog[open]')].pop();
+  let area = $('#notificacoes');
+  if (janela) {
+    area = janela.querySelector('.notificacoes') || criar('div', 'notificacoes');
+    area.setAttribute('aria-live', 'polite');
+    if (!area.isConnected) janela.append(area);
+  }
+  const aviso = criar('div', 'toast', texto);
+  area.append(aviso);
+  setTimeout(() => aviso.remove(), 4500);
+}
+
 // ---------- API ----------
 
 const MSG_SEM_SERVIDOR = 'O servidor do app não está rodando. Dê dois cliques em "iniciar.bat" '
   + '(ou rode "npm start" na pasta do app) e depois abra http://localhost:3000';
 
 function mostrarAvisoServidor(mostrar) {
+  offline = mostrar;
   $('#aviso-servidor').hidden = !mostrar;
-  $('#btn-adicionar').disabled = mostrar;
+  $('#btn-adicionar').disabled = mostrar || !carregado;
+  $('#acao-vazio').disabled = mostrar && !midias.length;
+  if (mostrar && !reconexao && location.protocol !== 'file:') {
+    reconexao = setTimeout(() => {
+      reconexao = null;
+      recarregar();
+    }, 3000);
+  }
 }
 
 async function api(metodo, url, corpo) {
-  if (location.protocol === 'file:') throw new Error(MSG_SEM_SERVIDOR);
+  if (location.protocol === 'file:') {
+    mostrarAvisoServidor(true);
+    throw new Error(MSG_SEM_SERVIDOR);
+  }
   let resp;
   try {
     resp = await fetch(url, {
@@ -54,25 +93,32 @@ async function api(metodo, url, corpo) {
     mostrarAvisoServidor(true);
     throw new Error(MSG_SEM_SERVIDOR);
   }
-  mostrarAvisoServidor(false);
   if (resp.status === 204) return null;
   const dados = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(dados.erro || `Erro ${resp.status}`);
   return dados;
 }
 
-async function recarregar() {
+function recarregar() {
+  if (!carregamento) carregamento = carregarBiblioteca().finally(() => { carregamento = null; });
+  return carregamento;
+}
+
+async function carregarBiblioteca() {
   try {
     midias = await api('GET', '/api/midias');
+    carregado = true;
+    clearTimeout(reconexao);
+    reconexao = null;
+    mostrarAvisoServidor(false);
     renderizar();
   } catch (err) {
-    if (err.message === MSG_SEM_SERVIDOR) {
-      mostrarAvisoServidor(true);
-      // tenta de novo sozinho: quando o servidor ligar, a página volta a funcionar
-      if (location.protocol !== 'file:') setTimeout(recarregar, 3000);
-    } else {
-      alert('Não foi possível carregar as mídias: ' + err.message);
+    if (err.message !== MSG_SEM_SERVIDOR) {
+      notificar('Não foi possível carregar as mídias: ' + err.message);
+      if (offline) mostrarAvisoServidor(true);
     }
+  } finally {
+    $('#carregando').hidden = true;
   }
 }
 
@@ -85,12 +131,20 @@ async function carregarVideos() {
 }
 
 // Salva um item já existente com algumas mudanças (usado pelo +1 ep e pelo player).
-async function atualizarItem(m, mudancas) {
-  const atualizado = await api('PUT', `/api/midias/${m.id}`, { ...m, ...mudancas });
-  const i = midias.findIndex((x) => x.id === m.id);
-  if (i !== -1) midias[i] = atualizado;
-  renderizar();
-  return atualizado;
+let filaAtualizacoes = Promise.resolve();
+function atualizarItem(m, obterMudancas) {
+  const operacao = filaAtualizacoes.then(async () => {
+    const atual = midias.find((item) => item.id === m.id);
+    if (!atual) return;
+    const mudancas = obterMudancas(atual);
+    if (!mudancas) return;
+    const atualizado = await api('PUT', '/api/midias/' + encodeURIComponent(m.id), { ...atual, ...mudancas });
+    const indice = midias.findIndex((item) => item.id === m.id);
+    if (indice !== -1) midias[indice] = atualizado;
+    renderizar();
+  });
+  filaAtualizacoes = operacao.catch(() => {});
+  return operacao;
 }
 
 // ---------- Busca e filtros ----------
@@ -99,13 +153,27 @@ function normalizar(texto) {
   return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
+const maisRecente = (a, b) =>
+  (b.atualizadoEm ?? b.criadoEm ?? '').localeCompare(a.atualizadoEm ?? a.criadoEm ?? '');
+function progresso(m) {
+  if (m.status === 'concluido') return 1;
+  return m.totalEpisodios ? Math.min(1, (m.episodioAtual ?? 0) / m.totalEpisodios) : 0;
+}
 function itensFiltrados() {
   const termo = normalizar(busca.value.trim());
   return midias
     .filter((m) => !termo || normalizar(m.titulo).includes(termo))
     .filter((m) => !filtroTipo.value || m.tipo === filtroTipo.value)
     .filter((m) => !filtroStatus.value || m.status === filtroStatus.value)
-    .sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm));
+    .sort((a, b) => {
+      const comparadores = {
+        titulo: () => ordemNatural(a.titulo, b.titulo),
+        nota: () => (b.nota ?? 0) - (a.nota ?? 0),
+        progresso: () => progresso(b) - progresso(a),
+        recente: () => 0,
+      };
+      return comparadores[ordem.value]() || maisRecente(a, b);
+    });
 }
 
 // ---------- Renderização ----------
@@ -122,23 +190,26 @@ function criarCartao(m) {
   cartao.dataset.id = m.id;
   const arquivos = m.arquivos ?? [];
 
-  const capa = criar('div', 'capa');
-  const icone = () => { capa.replaceChildren(ICONES_TIPO[m.tipo]); };
+  cartao.dataset.tipo = m.tipo;
+  const capa = criar(arquivos.length ? 'button' : 'div', 'capa');
+  const icone = criar('span', 'capa-icone', ICONES_TIPO[m.tipo]);
+  icone.setAttribute('aria-hidden', 'true');
+  capa.append(icone);
   if (m.capaUrl) {
-    const img = document.createElement('img');
-    img.src = m.capaUrl;
-    img.alt = `Capa de ${m.titulo}`;
+    const img = criar('img');
+    img.alt = '';
     img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';
-    img.onerror = icone;
+    img.onerror = () => img.remove();
+    img.src = m.capaUrl;
     capa.append(img);
-  } else {
-    icone();
   }
   if (arquivos.length) {
-    capa.classList.add('clicavel');
-    capa.title = 'Assistir';
+    capa.setAttribute('aria-label', 'Assistir ' + m.titulo);
     capa.onclick = () => abrirPlayerItem(m);
+    const play = criar('span', 'play-capa', '▶');
+    play.setAttribute('aria-hidden', 'true');
+    capa.append(play);
   }
 
   const info = criar('div', 'info');
@@ -147,14 +218,16 @@ function criarCartao(m) {
   const etiquetas = criar('div', 'etiquetas');
   etiquetas.append(
     criar('span', 'etiqueta', NOMES_TIPO[m.tipo]),
-    criar('span', `etiqueta st-${m.status}`, NOMES_STATUS[m.status]),
+    criar('span', `etiqueta st-${m.status}`, statusIcones[m.status] + ' ' + NOMES_STATUS[m.status]),
   );
   if (arquivos.length) {
     etiquetas.append(criar('span', 'etiqueta', `🎞️ ${arquivos.length} ${arquivos.length === 1 ? 'vídeo' : 'vídeos'}`));
   }
   info.append(etiquetas);
 
-  info.append(criar('span', 'detalhe', m.nota ? `⭐ Nota: ${m.nota}/100` : 'Sem nota'));
+  const nota = criar('span', m.nota ? 'nota' : 'detalhe', m.nota ? '★ ' + m.nota + '/100' : 'Sem nota');
+  if (m.nota) nota.style.backgroundColor = 'hsl(' + Math.round(m.nota * 1.2) + ' 66% 76%)';
+  info.append(nota);
 
   if (m.tipo !== 'filme' && (m.episodioAtual !== null || m.totalEpisodios !== null)) {
     const atual = m.episodioAtual ?? 0;
@@ -170,16 +243,16 @@ function criarCartao(m) {
   }
 
   const botoes = criar('div', 'botoes-cartao');
-  if (arquivos.length) {
-    const assistir = criar('button', 'btn pequeno primario', '▶ Assistir');
-    assistir.onclick = () => abrirPlayerItem(m);
-    botoes.append(assistir);
-  }
+
+
   if (m.tipo !== 'filme' && m.status !== 'concluido'
       && (m.totalEpisodios === null || (m.episodioAtual ?? 0) < m.totalEpisodios)) {
     const mais = criar('button', 'btn pequeno', '+1 ep');
     mais.title = 'Marcar próximo episódio como visto';
-    mais.onclick = () => avancarEpisodio(m);
+    mais.onclick = async () => {
+      mais.disabled = true;
+      try { await avancarEpisodio(m); } finally { mais.disabled = false; }
+    };
     botoes.append(mais);
   }
   const editar = criar('button', 'btn pequeno', 'Editar');
@@ -193,14 +266,53 @@ function criarCartao(m) {
   return cartao;
 }
 
+function renderizarPainel() {
+  const estatisticas = $('#estatisticas');
+  const notas = midias.map((item) => item.nota).filter((nota) => nota != null);
+  const media = notas.length ? new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
+    .format(notas.reduce((soma, nota) => soma + nota, 0) / notas.length) : '—';
+  const dados = Object.entries(NOMES_STATUS).map(([status, rotulo]) =>
+    [rotulo, midias.filter((item) => item.status === status).length]);
+  dados.push(['Nota média', media]);
+  estatisticas.replaceChildren(...dados.map(([rotulo, valor]) => {
+    const bloco = criar('div');
+    bloco.append(criar('dt', '', rotulo), criar('dd', '', valor));
+    return bloco;
+  }));
+  estatisticas.hidden = false;
+
+  const recentes = midias.filter((item) => item.status === 'assistindo').sort(maisRecente).slice(0, 4);
+  $('#continuar').hidden = !recentes.length;
+  $('#recentes').replaceChildren(...recentes.map((item) => {
+    const assistivel = item.arquivos?.length;
+    const botao = criar('button', 'btn retoma');
+    const detalhe = assistivel ? '▶ Assistir' : 'Editar mídia';
+    const episodio = item.tipo !== 'filme' && item.episodioAtual ? ' · Ep. ' + item.episodioAtual + ' visto' : '';
+    botao.append(criar('strong', '', item.titulo), criar('span', 'detalhe', detalhe + episodio));
+    botao.onclick = () => assistivel ? abrirPlayerItem(item) : abrirFormulario(item);
+    return botao;
+  }));
+}
+
 function renderizar() {
+  if (!carregado) return;
+  const foco = document.activeElement;
+  const cartao = foco?.closest('.cartao');
+  const indiceBotao = cartao ? [...cartao.querySelectorAll('button')].indexOf(foco) : -1;
   const itens = itensFiltrados();
   lista.replaceChildren(...itens.map(criarCartao));
-  contador.textContent = `${itens.length} de ${midias.length} ${midias.length === 1 ? 'item' : 'itens'}`;
-  vazio.hidden = itens.length > 0;
-  vazio.textContent = midias.length === 0
-    ? 'Nenhuma mídia cadastrada ainda. Clique em "+ Adicionar" para começar!'
-    : 'Nenhuma mídia encontrada com esses filtros.';
+  contador.textContent = itens.length + ' de ' + midias.length + (midias.length === 1 ? ' item' : ' itens');
+  $('#estado-vazio').hidden = itens.length > 0;
+  vazio.textContent = midias.length ? 'Nenhuma mídia corresponde aos filtros.' : 'Sua biblioteca está vazia.';
+  const acao = $('#acao-vazio');
+  acao.textContent = midias.length ? 'Limpar filtros' : 'Adicionar primeira mídia';
+  acao.disabled = !midias.length && offline;
+  renderizarPainel();
+  if (indiceBotao >= 0 && !document.querySelector('dialog[open]')) {
+    const novo = [...lista.children].find((el) => el.dataset.id === cartao.dataset.id);
+    const destino = novo?.querySelectorAll('button')[indiceBotao] || busca;
+    destino.focus({ preventScroll: true });
+  }
 }
 
 // ---------- Formulário ----------
@@ -230,7 +342,8 @@ function renderizarArquivos() {
   const visiveis = caminhos.filter((c) => !termo || normalizar(c).includes(termo));
   const existentes = new Set(videos.map((v) => v.caminho));
 
-  caixa.replaceChildren(...visiveis.slice(0, 500).map((caminho) => {
+  const fragmento = document.createDocumentFragment();
+  for (const caminho of visiveis) {
     const rotulo = criar('label', 'arquivo');
     const marcar = document.createElement('input');
     marcar.type = 'checkbox';
@@ -241,8 +354,9 @@ function renderizarArquivos() {
     };
     rotulo.append(marcar, criar('span', '', caminho));
     if (!existentes.has(caminho)) rotulo.append(criar('span', 'erro', ' (arquivo não encontrado)'));
-    return rotulo;
-  }));
+    fragmento.append(rotulo);
+  }
+  caixa.replaceChildren(fragmento);
   caixa.hidden = visiveis.length === 0;
   caixa.dataset.visiveis = JSON.stringify(visiveis);
 }
@@ -291,6 +405,9 @@ function dadosDoFormulario() {
 
 async function salvarFormulario(evento) {
   evento.preventDefault();
+  const botao = form.querySelector('[type="submit"]');
+  if (botao.disabled) return;
+  botao.disabled = true;
   erroForm.hidden = true;
   try {
     const dados = dadosDoFormulario();
@@ -298,19 +415,30 @@ async function salvarFormulario(evento) {
     else await api('POST', '/api/midias', dados);
     dialogo.close();
     await recarregar();
+    notificar('Mídia salva.');
   } catch (err) {
     erroForm.textContent = err.message;
     erroForm.hidden = false;
+  } finally {
+    botao.disabled = false;
   }
 }
 
 async function removerItem(m) {
-  if (!confirm(`Remover "${m.titulo}"? Os arquivos de vídeo do PC não são apagados. Essa ação não pode ser desfeita.`)) return;
+  const confirmacao = $('#confirmacao');
+  $('#texto-confirmacao').textContent = 'Remover “' + m.titulo + '” da biblioteca?';
+  confirmacao.returnValue = '';
+  const resposta = new Promise((resolver) => {
+    confirmacao.addEventListener('close', () => resolver(confirmacao.returnValue), { once: true });
+  });
+  confirmacao.showModal();
+  if (await resposta !== 'remover') return;
+
   try {
     await api('DELETE', `/api/midias/${m.id}`);
     await recarregar();
   } catch (err) {
-    alert('Erro ao remover: ' + err.message);
+    notificar('Erro ao remover: ' + err.message);
   }
 }
 
@@ -330,9 +458,13 @@ function mudancasAoAssistir(m, episodiosVistos) {
 
 async function avancarEpisodio(m) {
   try {
-    await atualizarItem(m, mudancasAoAssistir(m, (m.episodioAtual ?? 0) + 1));
+    await atualizarItem(m, (atual) => {
+      if (atual.status === 'concluido') return null;
+      if (atual.totalEpisodios && (atual.episodioAtual ?? 0) >= atual.totalEpisodios) return null;
+      return mudancasAoAssistir(atual, (atual.episodioAtual ?? 0) + 1);
+    });
   } catch (err) {
-    alert('Erro ao atualizar: ' + err.message);
+    notificar('Erro ao atualizar: ' + err.message);
   }
 }
 
@@ -340,80 +472,157 @@ async function avancarEpisodio(m) {
 
 const player = $('#player');
 const video = $('#video');
-const tocando = { item: null, fila: [], indice: 0 };
+let tocando = null;
+let contagem;
+let ultimoSegundo = -1;
+let restaurado = false;
+
+function limparContagem() {
+  clearInterval(contagem);
+  contagem = null;
+  $('#contagem-player').hidden = true;
+}
+
+function chavePosicao(caminho) {
+  return 'posicao:' + (config?.pastaVideos ?? '') + ':' + caminho;
+}
+
+function guardarPosicao() {
+  if (!tocando || !restaurado || video.ended || !Number.isFinite(video.currentTime)) return;
+  guardar(tocando.chave, String(video.currentTime));
+}
 
 function abrirPlayerItem(m) {
   const fila = [...(m.arquivos ?? [])].sort(ordemNatural);
   if (!fila.length) return;
-  // Séries/animes começam no próximo episódio não visto (ou do início, se já viu todos).
   const vistos = m.episodioAtual ?? 0;
-  const inicio = m.tipo === 'filme' || vistos >= fila.length ? 0 : vistos;
-  abrirPlayer({ item: m, fila, indice: inicio, titulo: m.titulo });
-  if (m.status === 'quero_ver') atualizarItem(m, { status: 'assistindo' }).then((n) => { tocando.item = n; }).catch(() => {});
+  const indice = m.tipo === 'filme' || vistos >= fila.length ? 0 : vistos;
+  abrirPlayer({ item: m, fila, indice, titulo: m.titulo });
+  if (m.status === 'quero_ver') {
+    atualizarItem(m, (atual) => atual.status === 'quero_ver' ? { status: 'assistindo' } : null)
+      .catch((err) => notificar(err.message));
+  }
 }
 
 function abrirPlayer({ item = null, fila, indice = 0, titulo }) {
-  Object.assign(tocando, { item, fila, indice });
+  tocando = { item, fila, indice, chave: '' };
   $('#player-titulo').textContent = titulo;
   player.showModal();
   tocar(indice);
 }
 
 function tocar(indice) {
+  if (!tocando || indice < 0 || indice >= tocando.fila.length) return;
+  guardarPosicao();
+  limparContagem();
   tocando.indice = indice;
   const caminho = tocando.fila[indice];
+  tocando.chave = chavePosicao(caminho);
+  restaurado = false;
+  ultimoSegundo = -1;
   $('#player-erro').hidden = true;
   video.src = urlVideo(caminho);
-  video.play().catch(() => { /* o usuário pode apertar play */ });
-
-  const varios = tocando.fila.length > 1;
+  video.play().catch(() => {});
   $('#player-anterior').disabled = indice === 0;
   $('#player-proximo').disabled = indice >= tocando.fila.length - 1;
-  $('.player-controles').hidden = !varios;
-  $('#player-episodio').textContent = `${indice + 1} de ${tocando.fila.length} — ${nomeArquivo(caminho)}`;
+  const varios = tocando.fila.length > 1;
+  $('#player-anterior').hidden = !varios;
+  $('#player-proximo').hidden = !varios;
+  $('#player-episodio').textContent = (indice + 1) + ' de ' + tocando.fila.length + ' · ' + nomeArquivo(caminho);
   renderizarListaPlayer();
 }
 
 function renderizarListaPlayer() {
   const listaEl = $('#player-lista');
+  const atual = midias.find((item) => item.id === tocando.item?.id);
+  const foco = listaEl.contains(document.activeElement) ? Number(document.activeElement.dataset.indice) : null;
   listaEl.hidden = tocando.fila.length <= 1;
-  listaEl.replaceChildren(...tocando.fila.map((c, i) => {
-    const li = criar('li', i === tocando.indice ? 'atual' : '');
-    const visto = tocando.item && tocando.item.tipo !== 'filme' && i < (tocando.item.episodioAtual ?? 0);
-    li.textContent = (visto ? '✓ ' : '') + nomeArquivo(c);
-    li.title = c;
-    li.onclick = () => tocar(i);
+  listaEl.replaceChildren(...tocando.fila.map((caminho, indice) => {
+    const li = criar('li');
+    const visto = atual?.tipo === 'filme' ? atual.status === 'concluido' : indice < (atual?.episodioAtual ?? 0);
+    const botao = criar('button', 'btn pequeno', (visto ? '✓ ' : '') + nomeArquivo(caminho));
+    botao.title = caminho;
+    botao.dataset.indice = indice;
+    if (visto) botao.setAttribute('aria-label', 'Visto: ' + nomeArquivo(caminho));
+    if (indice === tocando.indice) botao.setAttribute('aria-current', 'true');
+    botao.onclick = () => tocar(indice);
+    li.append(botao);
     return li;
   }));
-  listaEl.querySelector('.atual')?.scrollIntoView({ block: 'nearest' });
+  if (foco !== null) listaEl.children[foco]?.firstElementChild.focus();
+  else listaEl.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
 }
 
-video.addEventListener('ended', async () => {
-  const m = tocando.item;
-  if (m) {
-    try { tocando.item = await atualizarItem(m, mudancasAoAssistir(m, tocando.indice + 1)); } catch { /* ignora */ }
+video.addEventListener('loadedmetadata', () => {
+  if (!tocando) return;
+  const posicao = Number(ler(tocando.chave));
+  if (posicao > 0 && posicao < video.duration - 1) video.currentTime = posicao;
+  restaurado = true;
+});
+video.addEventListener('timeupdate', () => {
+  if (!restaurado) return;
+  const segundo = Math.floor(video.currentTime / 5);
+  if (segundo !== ultimoSegundo) {
+    ultimoSegundo = segundo;
+    guardarPosicao();
   }
-  if (tocando.indice < tocando.fila.length - 1) tocar(tocando.indice + 1);
-  else renderizarListaPlayer();
+});
+video.addEventListener('pause', guardarPosicao);
+window.addEventListener('pagehide', guardarPosicao);
+
+video.addEventListener('ended', () => {
+  const sessao = tocando;
+  if (!sessao || !player.open) return;
+  const indice = sessao.indice;
+  guardar(sessao.chave, '0');
+  if (sessao.item) {
+    atualizarItem(sessao.item, (atual) => mudancasAoAssistir(atual, indice + 1))
+      .then(() => { if (tocando === sessao && player.open) renderizarListaPlayer(); })
+      .catch((err) => notificar('Não foi possível salvar o progresso: ' + err.message));
+  }
+  if (indice + 1 >= sessao.fila.length) return;
+  limparContagem();
+  const prazo = performance.now() + 5000;
+  const mostrar = (segundos) => {
+    $('#tempo-restante').textContent = 'Próximo episódio em ' + segundos + '…';
+  };
+  mostrar(5);
+  $('#contagem-player').hidden = false;
+  contagem = setInterval(() => {
+    const segundos = Math.ceil((prazo - performance.now()) / 1000);
+    if (segundos <= 0) {
+      limparContagem();
+      if (tocando === sessao && player.open && sessao.indice === indice) tocar(indice + 1);
+    } else if ($('#tempo-restante').textContent !== 'Próximo episódio em ' + segundos + '…') {
+      mostrar(segundos);
+    }
+  }, 200);
 });
 
+video.addEventListener('play', limparContagem);
 video.addEventListener('error', () => {
   if (!video.getAttribute('src')) return;
   const erro = $('#player-erro');
-  erro.textContent = 'Não foi possível tocar este vídeo. O arquivo pode ter sido movido ou apagado, '
-    + 'ou o formato não é suportado pelo navegador (MP4 funciona melhor; alguns MKV não tocam).';
+  erro.textContent = 'Não foi possível tocar este vídeo. Confira se ele ainda está na pasta. '
+    + 'O Edge pode não reconhecer alguns formatos, como certos arquivos MKV.';
   erro.hidden = false;
 });
 
-function fecharPlayer() {
+function limparPlayer() {
+  guardarPosicao();
+  limparContagem();
+  tocando = null;
+  restaurado = false;
   video.pause();
   video.removeAttribute('src');
   video.load();
-  if (player.open) player.close();
 }
-
-$('#player-fechar').onclick = fecharPlayer;
-player.addEventListener('close', fecharPlayer);
+$('#player-fechar').onclick = () => player.close();
+player.addEventListener('close', () => { if (!player.open) limparPlayer(); });
+$('#cancelar-proximo').onclick = () => {
+  limparContagem();
+  $('#player-proximo').focus();
+};
 $('#player-anterior').onclick = () => tocar(tocando.indice - 1);
 $('#player-proximo').onclick = () => tocar(tocando.indice + 1);
 
@@ -468,7 +677,7 @@ function renderizarGaleria() {
     for (const v of itens) {
       const li = criar('li');
       const tocar1 = criar('button', 'btn pequeno', '▶');
-      tocar1.title = 'Assistir';
+      tocar1.setAttribute('aria-label', 'Assistir ' + v.nome);
       tocar1.onclick = () => abrirPlayer({ fila: [v.caminho], titulo: v.nome });
       li.append(tocar1, criar('span', 'nome-video', v.nome), criar('span', 'detalhe', formatarTamanho(v.tamanho)));
       const m = vinculos.get(v.caminho);
@@ -479,13 +688,22 @@ function renderizarGaleria() {
     blocos.push(bloco);
   }
   caixa.replaceChildren(...blocos);
-  if (!blocos.length && videos.length) caixa.append(criar('p', 'vazio', 'Nenhum vídeo encontrado com essa busca.'));
+  if (!blocos.length) {
+    const mensagem = videos.length ? 'Nenhum vídeo encontrado com essa busca.' :
+      config?.pastaExiste ? 'Nenhum vídeo encontrado nessa pasta.' : 'Escolha uma pasta de vídeos nas configurações.';
+    caixa.append(criar('p', 'vazio', mensagem));
+    if (!config?.pastaExiste) {
+      const configurar = criar('button', 'btn', 'Configurar pasta');
+      configurar.onclick = abrirConfig;
+      caixa.append(configurar);
+    }
+  }
 }
 
 async function abrirGaleria() {
   $('#galeria-busca').value = '';
   $('#galeria-lista').replaceChildren(criar('p', 'detalhe', 'Carregando vídeos...'));
-  galeria.showModal();
+  if (!galeria.open) galeria.showModal();
   await carregarVideos();
   renderizarGaleria();
 }
@@ -511,6 +729,7 @@ formConfig.addEventListener('submit', async (evento) => {
     config = await api('PUT', '/api/config', { pastaVideos: formConfig.pastaVideos.value });
     dialogoConfig.close();
     await abrirGaleria();
+    notificar('Pasta de vídeos atualizada.');
   } catch (err) {
     $('#erro-config').textContent = err.message;
     $('#erro-config').hidden = false;
@@ -536,8 +755,73 @@ busca.addEventListener('input', renderizar);
 filtroTipo.addEventListener('change', renderizar);
 filtroStatus.addEventListener('change', renderizar);
 
+function aplicarTema(claro) {
+  document.documentElement.dataset.tema = claro ? 'claro' : 'escuro';
+  $('#tema').textContent = claro ? '☾ Tema escuro' : '☀ Tema claro';
+}
+$('#tema').onclick = () => {
+  const claro = document.documentElement.dataset.tema !== 'claro';
+  aplicarTema(claro);
+  guardar('tema', claro ? 'claro' : 'escuro');
+};
+aplicarTema(ler('tema') === 'claro');
+
+function aplicarVisualizacao() {
+  lista.classList.toggle('modo-lista', modoLista);
+  const botao = $('#visualizacao');
+  botao.setAttribute('aria-pressed', String(modoLista));
+  botao.textContent = modoLista ? '▦ Grade' : '☷ Lista';
+}
+$('#visualizacao').onclick = () => {
+  modoLista = !modoLista;
+  guardar('lista', String(modoLista));
+  aplicarVisualizacao();
+};
+aplicarVisualizacao();
+ordem.addEventListener('change', renderizar);
+
+$('#acao-vazio').onclick = () => {
+  if (!midias.length) {
+    if (!$('#btn-adicionar').disabled) abrirFormulario();
+    return;
+  }
+  busca.value = filtroTipo.value = filtroStatus.value = '';
+  renderizar();
+  busca.focus();
+};
+
+document.addEventListener('keydown', (evento) => {
+  if (evento.defaultPrevented || evento.ctrlKey || evento.altKey || evento.metaKey) return;
+  if (evento.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  const tecla = evento.key.toLowerCase();
+  if (player.open) {
+    if (tecla === ' ' && !evento.target.closest?.('button, video')) {
+      evento.preventDefault();
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    } else if (['arrowleft', 'arrowright'].includes(tecla) && Number.isFinite(video.duration)) {
+      evento.preventDefault();
+      const salto = tecla === 'arrowleft' ? -10 : 10;
+      video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + salto));
+    } else if (tecla === 'f' && !evento.repeat) {
+      evento.preventDefault();
+      const mudarTela = document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen();
+      mudarTela.catch(() => notificar('Não foi possível mudar para tela cheia.'));
+    }
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  if (tecla === '/') {
+    evento.preventDefault();
+    busca.focus();
+  } else if (tecla === 'n' && !evento.repeat && !$('#btn-adicionar').disabled) {
+    evento.preventDefault();
+    abrirFormulario();
+  }
+});
+
 recarregar();
 carregarVideos();
 
 // Avisa o servidor que o app continua aberto (ele desliga sozinho quando aberto pelo atalho).
-setInterval(() => { fetch('/api/ping').catch(() => {}); }, 30 * 1000);
+setInterval(() => { api('GET', '/api/ping').catch(() => {}); }, 30 * 1000);

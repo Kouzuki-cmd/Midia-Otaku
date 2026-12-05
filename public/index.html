@@ -9,46 +9,73 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topo">
-    <h1>🎬 Mídia Perigosa</h1>
-    <div class="botoes-topo">
-      <button id="btn-galeria" class="btn">🎞️ Galeria de vídeos</button>
-      <button id="btn-config" class="btn" title="Escolher a pasta de vídeos do PC">📁 Pasta de vídeos</button>
-      <button id="btn-adicionar" class="btn primario">+ Adicionar</button>
+<div class="app">
+  <aside class="lateral">
+    <a class="marca" href="#biblioteca"><span class="simbolo" aria-hidden="true">▶</span><span>Mídia<br>Perigosa</span></a>
+    <nav aria-label="Navegação principal">
+      <a class="nav-link" href="#biblioteca" aria-current="page"><span aria-hidden="true">▦</span> Biblioteca</a>
+      <button id="btn-galeria" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">▤</span> Galeria de vídeos</button>
+      <button id="btn-config" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> Configurações</button>
+    </nav>
+    <button id="tema" class="nav-link tema">☀ Tema claro</button>
+  </aside>
+  <main id="biblioteca">
+    <header class="topo">
+      <h1>Biblioteca</h1>
+      <button id="btn-adicionar" class="btn primario" disabled>＋ Adicionar</button>
+    </header>
+    <div id="aviso-servidor" class="aviso" role="alert" hidden>
+      Sem conexão com o servidor. Abra <strong>iniciar.bat</strong> na pasta do app. A conexão será retomada automaticamente.
     </div>
-  </header>
-
-  <div id="aviso-servidor" class="aviso" role="alert" hidden>
-    ⚠️ O servidor do app não está rodando, então não dá para adicionar nem salvar mídias.
-    Dê dois cliques em <strong>iniciar.bat</strong> na pasta do app (ou rode <code>npm start</code>)
-    e depois abra <a href="http://localhost:3000">http://localhost:3000</a>.
-  </div>
-
-  <section class="filtros">
-    <input id="busca" type="search" placeholder="Buscar por título..." aria-label="Buscar por título">
-    <select id="filtro-tipo" aria-label="Filtrar por tipo">
-      <option value="">Todos os tipos</option>
-      <option value="filme">Filmes</option>
-      <option value="serie">Séries</option>
-      <option value="anime">Animes</option>
-    </select>
-    <select id="filtro-status" aria-label="Filtrar por status">
-      <option value="">Todos os status</option>
-      <option value="quero_ver">Quero ver</option>
-      <option value="assistindo">Assistindo</option>
-      <option value="concluido">Concluído</option>
-      <option value="abandonado">Abandonado</option>
-    </select>
-    <span id="contador" class="contador"></span>
-  </section>
-
-  <main>
-    <div id="lista" class="grade"></div>
-    <p id="vazio" class="vazio" hidden></p>
+    <dl id="estatisticas" class="estatisticas" hidden></dl>
+    <section id="continuar" hidden aria-labelledby="titulo-continuar">
+      <h2 id="titulo-continuar">Continuar assistindo</h2>
+      <div id="recentes" class="recentes"></div>
+    </section>
+    <section aria-labelledby="titulo-colecao">
+      <header class="colecao-topo">
+        <h2 id="titulo-colecao">Minha coleção</h2>
+        <span id="contador" class="contador" role="status"></span>
+      </header>
+      <div class="filtros">
+        <input id="busca" type="search" placeholder="Buscar por título… (/)" aria-label="Buscar por título">
+        <select id="filtro-tipo" aria-label="Filtrar por tipo">
+          <option value="">Todos os tipos</option>
+          <option value="filme">Filmes</option>
+          <option value="serie">Séries</option>
+          <option value="anime">Animes</option>
+        </select>
+        <select id="filtro-status" aria-label="Filtrar por status">
+          <option value="">Todos os status</option>
+          <option value="quero_ver">Quero ver</option>
+          <option value="assistindo">Assistindo</option>
+          <option value="concluido">Concluído</option>
+          <option value="abandonado">Abandonado</option>
+        </select>
+        <select id="ordenacao" aria-label="Ordenar coleção">
+          <option value="recente">Mais recentes</option>
+          <option value="titulo">Título A–Z</option>
+          <option value="nota">Maior nota</option>
+          <option value="progresso">Maior progresso</option>
+        </select>
+        <button id="visualizacao" class="btn" aria-pressed="false">☷ Lista</button>
+      </div>
+      <div id="carregando" class="grade" role="status" aria-label="Carregando biblioteca">
+        <div class="esqueleto"></div><div class="esqueleto"></div><div class="esqueleto"></div>
+      </div>
+      <div id="lista" class="grade"></div>
+      <div class="vazio" id="estado-vazio" hidden>
+        <span aria-hidden="true">🎬</span>
+        <p id="vazio"></p>
+        <button id="acao-vazio" class="btn"></button>
+      </div>
+    </section>
   </main>
+</div>
+
 
   <!-- Formulário de adicionar/editar -->
-  <dialog id="dialogo">
+  <dialog id="dialogo" aria-labelledby="titulo-dialogo">
     <form id="formulario" method="dialog">
       <h2 id="titulo-dialogo">Adicionar mídia</h2>
       <label>Título *
@@ -90,14 +117,14 @@
         <legend>Vídeos do PC <span id="arquivos-contagem" class="detalhe"></span></legend>
         <p id="arquivos-aviso" class="detalhe" hidden></p>
         <div class="linha-arquivos">
-          <input id="arquivos-busca" type="search" placeholder="Filtrar vídeos (ex.: nome da pasta)">
+          <input id="arquivos-busca" aria-label="Filtrar vídeos disponíveis" type="search" placeholder="Filtrar vídeos (ex.: nome da pasta)">
           <button type="button" id="arquivos-todos" class="btn pequeno">Marcar visíveis</button>
           <button type="button" id="arquivos-nenhum" class="btn pequeno">Desmarcar todos</button>
         </div>
         <div id="arquivos-lista" class="lista-arquivos"></div>
       </fieldset>
 
-      <p id="erro-form" class="erro" hidden></p>
+      <p id="erro-form" role="alert" class="erro" hidden></p>
       <div class="acoes">
         <button type="button" id="btn-cancelar" class="btn">Cancelar</button>
         <button type="submit" class="btn primario">Salvar</button>
@@ -106,7 +133,7 @@
   </dialog>
 
   <!-- Player de vídeo -->
-  <dialog id="player" class="dialogo-grande">
+  <dialog id="player" aria-labelledby="player-titulo" class="dialogo-grande">
     <div class="player-topo">
       <h2 id="player-titulo"></h2>
       <button type="button" id="player-fechar" class="btn">Fechar ✕</button>
@@ -114,7 +141,11 @@
     <div class="player-corpo">
       <div class="player-video">
         <video id="video" controls preload="metadata"></video>
-        <p id="player-erro" class="erro" hidden></p>
+        <p id="player-erro" role="alert" class="erro" hidden></p>
+        <div id="contagem-player" class="contagem-player" hidden>
+          <span id="tempo-restante" role="status"></span>
+          <button type="button" id="cancelar-proximo" class="btn pequeno">Cancelar</button>
+        </div>
         <div class="player-controles">
           <button type="button" id="player-anterior" class="btn pequeno">⏮ Anterior</button>
           <span id="player-episodio" class="detalhe"></span>
@@ -126,20 +157,20 @@
   </dialog>
 
   <!-- Galeria com todos os vídeos da pasta -->
-  <dialog id="galeria" class="dialogo-grande">
+  <dialog id="galeria" aria-labelledby="galeria-titulo" class="dialogo-grande">
     <div class="player-topo">
-      <h2>🎞️ Galeria de vídeos</h2>
+      <h2 id="galeria-titulo">Galeria de vídeos</h2>
       <button type="button" id="galeria-fechar" class="btn">Fechar ✕</button>
     </div>
     <p id="galeria-pasta" class="detalhe"></p>
-    <input id="galeria-busca" type="search" placeholder="Buscar vídeo..." class="largura-total">
+    <input id="galeria-busca" aria-label="Buscar na galeria" type="search" placeholder="Buscar vídeo..." class="largura-total">
     <div id="galeria-lista" class="galeria-lista"></div>
   </dialog>
 
   <!-- Configuração da pasta de vídeos -->
-  <dialog id="config">
+  <dialog id="config" aria-labelledby="config-titulo">
     <form id="form-config" method="dialog">
-      <h2>📁 Pasta de vídeos</h2>
+      <h2 id="config-titulo">Pasta de vídeos</h2>
       <p class="detalhe">
         Escolha a pasta do seu PC onde ficam os vídeos baixados. O app mostra os vídeos dela e das subpastas.
         Dica: no Explorador de Arquivos, clique com o botão direito na pasta e escolha <strong>"Copiar como caminho"</strong>, depois cole aqui.
@@ -147,7 +178,7 @@
       <label>Caminho da pasta
         <input name="pastaVideos" required placeholder="C:\Users\Voce\Videos">
       </label>
-      <p id="erro-config" class="erro" hidden></p>
+      <p id="erro-config" role="alert" class="erro" hidden></p>
       <div class="acoes">
         <button type="button" id="config-cancelar" class="btn">Cancelar</button>
         <button type="submit" class="btn primario">Salvar</button>
@@ -155,6 +186,18 @@
     </form>
   </dialog>
 
+  <dialog id="confirmacao" aria-labelledby="titulo-confirmacao">
+    <form method="dialog">
+      <h2 id="titulo-confirmacao">Remover mídia</h2>
+      <p id="texto-confirmacao"></p>
+      <p class="detalhe">O item sai da biblioteca. Seus vídeos continuam na pasta do PC.</p>
+      <div class="acoes">
+        <button class="btn" value="cancelar" autofocus>Cancelar</button>
+        <button class="btn perigo" value="remover">Remover</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="notificacoes" class="notificacoes" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
