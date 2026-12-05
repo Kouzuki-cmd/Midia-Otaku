@@ -83,7 +83,7 @@ test('versão antiga: vídeos passam a ter o caminho completo', async () => {
   const r = await req('GET', `${BASE}/legado`);
   assert.deepStrictEqual(r.corpo.arquivos, [emVideos('Anime X', 'ep 2.mp4')]);
   const p = await req('GET', `${RAIZ}/api/playlists/pl-legado`);
-  assert.deepStrictEqual(p.corpo.videos, [emVideos('filme.mkv')]);
+  assert.deepStrictEqual(p.corpo.itens, [{ tipo: 'video', caminho: emVideos('filme.mkv') }]);
   const c = await req('GET', `${RAIZ}/api/config`);
   assert.deepStrictEqual(c.corpo.pastas, [{ caminho: videosDir, existe: true }]);
   assert.strictEqual(c.corpo.pastaVideosAntiga, videosDir);
@@ -179,23 +179,38 @@ test('playlists: criar, listar, editar, excluir', async () => {
   let r = await req('GET', URL_P);
   assert.deepStrictEqual(r.corpo, []);
 
+  const obra = (id) => ({ tipo: 'obra', id });
+  const video = (caminho) => ({ tipo: 'video', caminho });
+
+  // formato antigo (só vídeos) ainda é aceito e vira itens do tipo vídeo
   r = await req('POST', URL_P, { nome: '  Favoritos  ', videos: ['a.mp4', 'b.mp4', 'a.mp4'] });
   assert.strictEqual(r.status, 201);
   const id = r.corpo.id;
   assert.strictEqual(r.corpo.nome, 'Favoritos');
-  assert.deepStrictEqual(r.corpo.videos, ['a.mp4', 'b.mp4']);
+  assert.deepStrictEqual(r.corpo.itens, [video('a.mp4'), video('b.mp4')]);
 
-  r = await req('PUT', `${URL_P}/${id}`, { nome: 'Top', videos: ['b.mp4', 'a.mp4', 'c.mp4'] });
+  // obras inteiras e vídeos avulsos, sem repetir e na ordem escolhida
+  r = await req('PUT', `${URL_P}/${id}`, {
+    nome: 'Top', itens: [obra('o2'), video('a.mp4'), obra('o1'), obra('o2'), { tipo: 'obra', id: 'o3', extra: 1 }],
+  });
   assert.strictEqual(r.status, 200);
-  assert.deepStrictEqual(r.corpo.videos, ['b.mp4', 'a.mp4', 'c.mp4']); // ordem preservada
+  assert.deepStrictEqual(r.corpo.itens, [obra('o2'), video('a.mp4'), obra('o1'), obra('o3')]);
 
   const salvo = JSON.parse(fs.readFileSync(path.join(dataDir, 'playlists.json'), 'utf8'));
   assert.strictEqual(salvo[0].nome, 'Top');
 
-  for (const corpo of [{ nome: '' }, { nome: 'x'.repeat(101) }, { nome: 'ok', videos: 'x' }, { nome: 'ok', videos: [5] }]) {
+  for (const corpo of [{ nome: '' }, { nome: 'x'.repeat(101) }, { nome: 'ok', videos: 'x' }, { nome: 'ok', videos: [5] },
+    { nome: 'ok', itens: 'x' }, { nome: 'ok', itens: [{ tipo: 'obra' }] }, { nome: 'ok', itens: [{ tipo: 'outro', id: 'a' }] }]) {
     r = await req('POST', URL_P, corpo);
     assert.strictEqual(r.status, 400, JSON.stringify(corpo).slice(0, 50));
   }
+
+  // removendo uma obra da Biblioteca, ela sai das playlists
+  const nova = await req('POST', BASE, { titulo: 'Obra', tipo: 'anime', status: 'quero_ver' });
+  await req('PUT', `${URL_P}/${id}`, { nome: 'Top', itens: [obra(nova.corpo.id), video('a.mp4')] });
+  await req('DELETE', `${BASE}/${nova.corpo.id}`);
+  r = await req('GET', `${URL_P}/${id}`);
+  assert.deepStrictEqual(r.corpo.itens, [video('a.mp4')]);
 
   r = await req('DELETE', `${URL_P}/${id}`);
   assert.strictEqual(r.status, 204);

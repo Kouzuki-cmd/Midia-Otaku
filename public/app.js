@@ -345,6 +345,11 @@ function criarCartao(m) {
     };
     botoes.append(mais);
   }
+  const paraPlaylist = criar('button', 'btn pequeno', '≡ Playlist');
+  paraPlaylist.title = 'Adicionar à playlist';
+  paraPlaylist.setAttribute('aria-label', 'Adicionar ' + m.titulo + ' à playlist');
+  paraPlaylist.onclick = () => abrirAdicionarPlaylist([itemObra(m)], m.titulo);
+  botoes.append(paraPlaylist);
   const editar = criar('button', 'btn pequeno', 'Editar');
   editar.onclick = () => abrirFormulario(m);
   const remover = criar('button', 'btn pequeno perigo', 'Remover');
@@ -652,12 +657,13 @@ function guardarPosicao() {
   guardar(tocando.chave, String(video.currentTime));
 }
 
-function abrirPlayerItem(m) {
+// aoTerminar e prefixo são usados pela playlist (para passar à próxima obra e mostrar onde está).
+function abrirPlayerItem(m, { aoTerminar = null, prefixo = '' } = {}) {
   const fila = [...(m.arquivos ?? [])].sort(ordemNatural);
   if (!fila.length) return;
   const vistos = m.episodioAtual ?? 0;
   const indice = m.tipo === 'filme' || vistos >= fila.length ? 0 : vistos;
-  abrirPlayer({ item: m, fila, indice, titulo: m.titulo });
+  abrirPlayer({ item: m, fila, indice, titulo: prefixo + m.titulo, aoTerminar });
   if (m.status === 'quero_ver') {
     atualizarItem(m, (atual) => atual.status === 'quero_ver' ? { status: 'assistindo' } : null)
       .catch((err) => notificar(err.message));
@@ -666,10 +672,15 @@ function abrirPlayerItem(m) {
 
 // Com vários vídeos (série, anime ou pasta), o player abre mostrando a lista de episódios
 // e só começa a tocar quando a pessoa escolher. Com um vídeo só, toca direto.
-function abrirPlayer({ item = null, fila, indice = 0, titulo }) {
-  tocando = { item, fila, indice, chave: '', escolhendo: fila.length > 1 };
+function abrirPlayer({ item = null, fila, indice = 0, titulo, aoTerminar = null }) {
+  if (player.open) { // trocando de item sem fechar o player (playlist)
+    guardarPosicao();
+    limparContagem();
+    restaurado = false;
+  }
+  tocando = { item, fila, indice, chave: '', escolhendo: fila.length > 1, aoTerminar };
   $('#player-titulo').textContent = titulo;
-  player.showModal();
+  if (!player.open) player.showModal();
   if (tocando.escolhendo) mostrarEscolha();
   else tocar(indice);
 }
@@ -776,21 +787,23 @@ video.addEventListener('ended', () => {
       .then(() => { if (tocando === sessao && player.open) renderizarListaPlayer(); })
       .catch((err) => notificar('Não foi possível salvar o progresso: ' + err.message));
   }
-  if (indice + 1 >= sessao.fila.length) return;
+  const ultimo = indice + 1 >= sessao.fila.length;
+  // No último vídeo, só continua se estiver tocando uma playlist (vai para o próximo item dela).
+  if (ultimo && !sessao.aoTerminar) return;
   limparContagem();
   const prazo = performance.now() + 5000;
-  const mostrar = (segundos) => {
-    $('#tempo-restante').textContent = 'Próximo episódio em ' + segundos + '…';
-  };
-  mostrar(5);
+  const texto = (segundos) => (ultimo ? 'Próximo da playlist em ' : 'Próximo episódio em ') + segundos + '…';
+  $('#tempo-restante').textContent = texto(5);
   $('#contagem-player').hidden = false;
   contagem = setInterval(() => {
     const segundos = Math.ceil((prazo - performance.now()) / 1000);
     if (segundos <= 0) {
       limparContagem();
-      if (tocando === sessao && player.open && sessao.indice === indice) tocar(indice + 1);
-    } else if ($('#tempo-restante').textContent !== 'Próximo episódio em ' + segundos + '…') {
-      mostrar(segundos);
+      if (tocando !== sessao || !player.open || sessao.indice !== indice) return;
+      if (ultimo) sessao.aoTerminar();
+      else tocar(indice + 1);
+    } else if ($('#tempo-restante').textContent !== texto(segundos)) {
+      $('#tempo-restante').textContent = texto(segundos);
     }
   }, 200);
 });
@@ -874,10 +887,16 @@ function renderizarGaleria() {
       });
     };
     const pastaPlaylist = criar('button', 'btn pequeno', '≡ Adicionar à playlist');
-    pastaPlaylist.onclick = () => abrirAdicionarPlaylist(
-      itens.map((v) => v.caminho),
-      `${itens.length} ${itens.length === 1 ? 'vídeo' : 'vídeos'} de “${nomePasta}”`,
-    );
+    pastaPlaylist.onclick = () => {
+      // Vídeos que já são de uma obra entram como a obra inteira.
+      const daPasta = itensDosVideos(itens.map((v) => v.caminho));
+      const obrasDaPasta = [...new Set(daPasta.filter((i) => i.tipo === 'obra').map((i) => obraDoItem(i)?.titulo))];
+      const soltos = daPasta.filter((i) => i.tipo === 'video').length;
+      const partes = [];
+      if (obrasDaPasta.length) partes.push(obrasDaPasta.map((t) => `“${t}”`).join(', '));
+      if (soltos) partes.push(`${soltos} ${soltos === 1 ? 'vídeo avulso' : 'vídeos avulsos'}`);
+      abrirAdicionarPlaylist(daPasta, `Da pasta “${nomePasta}”: ${partes.join(' e ')}.`);
+    };
     cabecalho.append(assistirPasta, criarItem, pastaPlaylist);
     bloco.append(cabecalho);
 
@@ -893,7 +912,7 @@ function renderizarGaleria() {
       const paraPlaylist = criar('button', 'btn pequeno', '≡ +');
       paraPlaylist.title = 'Adicionar à playlist';
       paraPlaylist.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
-      paraPlaylist.onclick = () => abrirAdicionarPlaylist([v.caminho], v.nome);
+      paraPlaylist.onclick = () => abrirAdicionarPlaylist([itemVideo(v.caminho)], `${v.nome} (vídeo avulso)`);
       li.append(paraPlaylist);
       ul.append(li);
     }
@@ -925,9 +944,25 @@ $('#galeria-fechar').onclick = () => galeria.close();
 $('#galeria-busca').addEventListener('input', renderizarGaleria);
 
 // ---------- Playlists ----------
+// Uma playlist guarda "itens": obras da Biblioteca ({ tipo: 'obra', id }), como a "Minha lista"
+// de um streaming, ou vídeos avulsos da Galeria ({ tipo: 'video', caminho }).
 
 const dialogoPlaylists = $('#playlists');
 let playlistAtualId = null;
+
+const itemObra = (m) => ({ tipo: 'obra', id: m.id });
+const itemVideo = (caminho) => ({ tipo: 'video', caminho });
+const chaveItem = (item) => (item.tipo === 'obra' ? 'obra:' + item.id : 'video:' + item.caminho);
+const obraDoItem = (item) => (item.tipo === 'obra' ? midias.find((m) => m.id === item.id) : null);
+const contarItens = (n) => `${n} ${n === 1 ? 'item' : 'itens'}`;
+
+// Itens que aparecem agora (some o que for hentai, quando ele está escondido).
+function itemVisivel(item) {
+  if (item.tipo === 'video') return !videoOculto(item.caminho);
+  const m = obraDoItem(item);
+  return !m || midiaVisivel(m);
+}
+const itensVisiveis = (p) => p.itens.filter(itemVisivel);
 
 async function carregarPlaylists() {
   playlists = await api('GET', '/api/playlists');
@@ -943,8 +978,8 @@ async function salvarPlaylist(p, mudancas) {
   return atualizada;
 }
 
-async function criarPlaylist(nome, videosIniciais = []) {
-  const nova = await api('POST', '/api/playlists', { nome, videos: videosIniciais });
+async function criarPlaylist(nome, itensIniciais = []) {
+  const nova = await api('POST', '/api/playlists', { nome, itens: itensIniciais });
   playlists.push(nova);
   return nova;
 }
@@ -960,12 +995,36 @@ function renderizarListaPlaylists() {
   ul.replaceChildren(...playlists.map((p) => {
     const li = criar('li');
     const botao = criar('button', 'btn');
-    botao.append(criar('span', '', p.nome), criar('span', 'detalhe', String(p.videos.length)));
+    botao.append(criar('span', '', p.nome), criar('span', 'detalhe', String(itensVisiveis(p).length)));
     if (p.id === playlistAtualId) botao.setAttribute('aria-current', 'true');
     botao.onclick = () => { playlistAtualId = p.id; renderizarPlaylists(); };
     li.append(botao);
     return li;
   }));
+}
+
+function miniCapa(m) {
+  const capa = criar('span', 'mini-capa');
+  capa.dataset.tipo = m?.tipo ?? '';
+  capa.setAttribute('aria-hidden', 'true');
+  capa.append(criar('span', '', m ? ICONES_TIPO[m.tipo] : '🎞️'));
+  if (m?.capaUrl) {
+    const img = criar('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = () => img.remove();
+    img.src = m.capaUrl;
+    capa.append(img);
+  }
+  return capa;
+}
+
+function textoEpisodios(m) {
+  const n = (m.arquivos ?? []).length;
+  if (!n) return 'sem vídeos ligados';
+  if (m.tipo === 'filme') return n === 1 ? 'filme' : `${n} vídeos`;
+  return `${n} ${n === 1 ? 'episódio' : 'episódios'}`;
 }
 
 function renderizarPlaylistAtual() {
@@ -977,48 +1036,79 @@ function renderizarPlaylistAtual() {
   const nome = $('#playlist-nome');
   if (document.activeElement !== nome) nome.value = p.nome;
   const existentes = new Set(videos.map((v) => v.caminho));
-  $('#playlist-resumo').textContent = p.videos.length
-    ? `${p.videos.length} ${p.videos.length === 1 ? 'vídeo' : 'vídeos'}`
-    : 'Playlist vazia. Adicione vídeos abaixo ou pela Galeria de vídeos.';
-  $('#playlist-tocar').disabled = p.videos.length === 0;
+  const visiveis = itensVisiveis(p);
+  $('#playlist-resumo').textContent = visiveis.length
+    ? contarItens(visiveis.length)
+    : 'Playlist vazia. Adicione obras abaixo ou pelo botão "≡" no cartão de uma obra na Biblioteca.';
+  $('#playlist-tocar').disabled = !visiveis.some(podeTocar);
 
-  // Vídeos da playlist, com mover para cima/baixo e remover.
-  $('#playlist-videos').replaceChildren(...p.videos.map((caminho, i) => {
-    if (videoOculto(caminho)) return null; // hentai escondido
+  // Itens da playlist, com tocar, mover para cima/baixo e tirar.
+  $('#playlist-videos').replaceChildren(...p.itens.map((item, i) => {
+    if (!itemVisivel(item)) return null; // hentai escondido
+    const m = obraDoItem(item);
     const li = criar('li');
-    const nomeVideo = criar('span', 'nome-video', nomeArquivo(caminho));
-    nomeVideo.title = caminho;
+    const nomeItem = criar('span', 'nome-video');
+    if (item.tipo === 'obra') {
+      nomeItem.append(criar('strong', '', m ? m.titulo : 'Obra removida da Biblioteca'));
+      if (m) nomeItem.append(criar('span', 'detalhe', ' · ' + textoEpisodios(m)));
+    } else {
+      nomeItem.append(criar('span', '', nomeArquivo(item.caminho)), criar('span', 'detalhe', ' · vídeo avulso'));
+      nomeItem.title = item.caminho;
+      if (!existentes.has(item.caminho)) nomeItem.append(criar('span', 'erro detalhe', ' (não encontrado)'));
+    }
+    const titulo = m?.titulo ?? (item.tipo === 'video' ? nomeArquivo(item.caminho) : 'obra');
     const tocarDaqui = criar('button', 'btn pequeno', '▶');
-    tocarDaqui.setAttribute('aria-label', 'Tocar a partir de ' + nomeArquivo(caminho));
+    tocarDaqui.setAttribute('aria-label', 'Tocar a partir de ' + titulo);
+    tocarDaqui.disabled = !podeTocar(item);
     tocarDaqui.onclick = () => tocarPlaylist(p, i);
     const subir = criar('button', 'btn pequeno', '↑');
-    subir.setAttribute('aria-label', 'Mover para cima');
+    subir.setAttribute('aria-label', 'Mover ' + titulo + ' para cima');
     subir.disabled = i === 0;
     subir.onclick = () => moverNaPlaylist(p, i, -1);
     const descer = criar('button', 'btn pequeno', '↓');
-    descer.setAttribute('aria-label', 'Mover para baixo');
-    descer.disabled = i === p.videos.length - 1;
+    descer.setAttribute('aria-label', 'Mover ' + titulo + ' para baixo');
+    descer.disabled = i === p.itens.length - 1;
     descer.onclick = () => moverNaPlaylist(p, i, 1);
     const tirar = criar('button', 'btn pequeno perigo', '✕');
-    tirar.setAttribute('aria-label', 'Tirar da playlist');
-    tirar.onclick = () => alterarVideosPlaylist(p, videosAtuais(p).filter((_, j) => j !== i));
-    li.append(criar('span', 'numero', String(i + 1)), tocarDaqui, nomeVideo);
-    if (!existentes.has(caminho)) li.append(criar('span', 'erro detalhe', '(não encontrado)'));
-    li.append(subir, descer, tirar);
+    tirar.setAttribute('aria-label', 'Tirar ' + titulo + ' da playlist');
+    tirar.onclick = () => alterarItensPlaylist(p, itensAtuais(p).filter((_, j) => j !== i));
+    li.append(criar('span', 'numero', String(i + 1)), tocarDaqui, miniCapa(m), nomeItem, subir, descer, tirar);
     return li;
   }).filter(Boolean));
 
-  // Vídeos da pasta que ainda não estão na playlist.
   const termo = normalizar($('#playlist-busca').value.trim());
-  const naPlaylist = new Set(p.videos);
+  const naPlaylist = new Set(p.itens.map(chaveItem));
+
+  // Obras da Biblioteca que ainda não estão na playlist.
+  const obras = midiasVisiveis()
+    .filter((m) => !naPlaylist.has(chaveItem(itemObra(m))) && (!termo || normalizar(m.titulo).includes(termo)))
+    .sort((a, b) => ordemNatural(a.titulo, b.titulo));
+  $('#playlist-obras').replaceChildren(...obras.map((m) => {
+    const li = criar('li');
+    const adicionar = criar('button', 'btn pequeno', '＋');
+    adicionar.setAttribute('aria-label', `Adicionar ${m.titulo} à playlist`);
+    adicionar.onclick = () => alterarItensPlaylist(p, [...itensAtuais(p), itemObra(m)]);
+    const nomeObra = criar('span', 'nome-video');
+    nomeObra.append(criar('strong', '', m.titulo), criar('span', 'detalhe', ' · ' + textoEpisodios(m)));
+    li.append(adicionar, miniCapa(m), nomeObra);
+    return li;
+  }));
+  if (!obras.length) {
+    $('#playlist-obras').append(criar('li', 'detalhe', termo ? 'Nenhuma obra com esse nome fora da playlist.'
+      : midiasVisiveis().length ? 'Todas as obras da Biblioteca já estão nesta playlist.' : 'Sua Biblioteca ainda não tem obras.'));
+  }
+
+  // Vídeos avulsos (que não são de nenhuma obra) que ainda não estão na playlist.
+  const deObras = new Set(midias.flatMap((m) => m.arquivos ?? []));
   const disponiveis = videosVisiveis()
-    .filter((v) => !naPlaylist.has(v.caminho) && (!termo || normalizar(caminhoCurto(v.caminho)).includes(termo)));
+    .filter((v) => !deObras.has(v.caminho) && !naPlaylist.has(chaveItem(itemVideo(v.caminho)))
+      && (!termo || normalizar(caminhoCurto(v.caminho)).includes(termo)));
   const ul = $('#playlist-disponiveis');
   ul.replaceChildren(...disponiveis.slice(0, 300).map((v) => {
     const li = criar('li');
     const adicionar = criar('button', 'btn pequeno', '＋');
     adicionar.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
-    adicionar.onclick = () => alterarVideosPlaylist(p, [...new Set([...videosAtuais(p), v.caminho])]);
+    adicionar.onclick = () => alterarItensPlaylist(p, [...itensAtuais(p), itemVideo(v.caminho)]);
     const nomeVideo = criar('span', 'nome-video', caminhoCurto(v.caminho));
     nomeVideo.title = v.caminho;
     li.append(adicionar, nomeVideo, criar('span', 'detalhe', formatarTamanho(v.tamanho)));
@@ -1034,9 +1124,9 @@ function renderizarPlaylists() {
   renderizarPlaylistAtual();
 }
 
-async function alterarVideosPlaylist(p, novosVideos) {
+async function alterarItensPlaylist(p, novosItens) {
   try {
-    await salvarPlaylist(p, { videos: novosVideos });
+    await salvarPlaylist(p, { itens: novosItens });
     renderizarPlaylists();
   } catch (err) {
     notificar('Não foi possível salvar a playlist: ' + err.message);
@@ -1044,22 +1134,42 @@ async function alterarVideosPlaylist(p, novosVideos) {
 }
 
 function moverNaPlaylist(p, i, direcao) {
-  const lista = [...(playlists.find((x) => x.id === p.id) ?? p).videos];
-  [lista[i], lista[i + direcao]] = [lista[i + direcao], lista[i]];
-  alterarVideosPlaylist(p, lista);
+  const lista = [...itensAtuais(p)];
+  // Pula itens escondidos, para o botão sempre mover em relação ao vizinho que aparece na tela.
+  let j = i + direcao;
+  while (j >= 0 && j < lista.length && !itemVisivel(lista[j])) j += direcao;
+  if (j < 0 || j >= lista.length) return;
+  [lista[i], lista[j]] = [lista[j], lista[i]];
+  alterarItensPlaylist(p, lista);
 }
 
-// Versão mais recente da playlist (para os botões montarem a nova lista de vídeos).
-const videosAtuais = (p) => (playlists.find((x) => x.id === p.id) ?? p).videos;
+// Versão mais recente da playlist (para os botões montarem a nova lista).
+const itensAtuais = (p) => (playlists.find((x) => x.id === p.id) ?? p).itens;
 
+// Um item só toca se tiver vídeo: obra com vídeos ligados ou vídeo avulso.
+function podeTocar(item) {
+  if (item.tipo === 'video') return true;
+  return Boolean(obraDoItem(item)?.arquivos?.length);
+}
+
+// Toca a playlist item por item. Cada obra abre como no botão "Assistir" da Biblioteca
+// (lista de episódios, continuando de onde parou); quando a obra acaba, vai para a próxima.
 function tocarPlaylist(p, inicio = null) {
-  const fila = p.videos.filter((c) => !videoOculto(c));
-  if (!fila.length) return;
-  const indice = inicio === null ? 0 : Math.max(0, fila.indexOf(p.videos[inicio]));
+  const fila = p.itens.map((item, i) => ({ item, i })).filter(({ item }) => itemVisivel(item) && podeTocar(item));
+  let posicao = inicio === null ? 0 : fila.findIndex(({ i }) => i === inicio);
+  if (posicao === -1 || !fila.length) return;
   dialogoPlaylists.close();
-  // Sem início definido, abre a lista para escolher; com início, toca dali.
-  abrirPlayer({ fila, indice, titulo: p.nome });
-  if (inicio !== null && fila.length > 1) tocar(indice);
+
+  // A primeira obra abre na lista de episódios; as seguintes já começam a tocar sozinhas.
+  const abrirPosicao = (k, automatico = false) => {
+    const { item } = fila[k];
+    const proximo = k + 1 < fila.length ? () => abrirPosicao(k + 1, true) : null;
+    const prefixo = `${p.nome} (${k + 1}/${fila.length}) · `;
+    if (item.tipo === 'obra') abrirPlayerItem(obraDoItem(item), { aoTerminar: proximo, prefixo });
+    else abrirPlayer({ fila: [item.caminho], titulo: prefixo + nomeArquivo(item.caminho), aoTerminar: proximo });
+    if (automatico && tocando?.escolhendo) tocar(tocando.indice);
+  };
+  abrirPosicao(posicao);
 }
 
 async function abrirPlaylists(selecionar = null) {
@@ -1117,7 +1227,7 @@ $('#playlist-excluir').onclick = async () => {
   const ok = await confirmar({
     titulo: 'Excluir playlist',
     texto: 'Excluir a playlist “' + p.nome + '”?',
-    detalhe: 'Só a playlist é apagada. Seus vídeos continuam na pasta do PC.',
+    detalhe: 'Só a playlist é apagada. As obras continuam na Biblioteca e os vídeos continuam no PC.',
   });
   if (!ok) return;
   try {
@@ -1132,19 +1242,29 @@ $('#playlist-excluir').onclick = async () => {
 };
 $('#playlists-fechar').onclick = () => dialogoPlaylists.close();
 
-// "Adicionar à playlist" (usado pela galeria): escolhe uma playlist existente ou cria uma nova.
+// "Adicionar à playlist" (cartão da Biblioteca e Galeria): escolhe uma playlist existente ou cria uma nova.
 const dialogoAddPlaylist = $('#add-playlist');
 const formAddPlaylist = $('#form-add-playlist');
-let caminhosParaAdicionar = [];
+let itensParaAdicionar = [];
 
-async function abrirAdicionarPlaylist(caminhos, descricao) {
+// Vídeos que pertencem a uma obra entram como a obra inteira; os outros, como vídeos avulsos.
+function itensDosVideos(caminhos) {
+  const itens = [];
+  for (const caminho of caminhos) {
+    const m = midias.find((x) => (x.arquivos ?? []).includes(caminho));
+    itens.push(m ? itemObra(m) : itemVideo(caminho));
+  }
+  return itens;
+}
+
+async function abrirAdicionarPlaylist(itens, descricao) {
   try { await carregarPlaylists(); } catch (err) { notificar(err.message); return; }
-  caminhosParaAdicionar = caminhos;
+  itensParaAdicionar = itens;
   $('#add-playlist-texto').textContent = descricao;
   $('#erro-add-playlist').hidden = true;
   const select = formAddPlaylist.playlist;
   select.replaceChildren(
-    ...playlists.map((p) => new Option(`${p.nome} (${p.videos.length})`, p.id)),
+    ...playlists.map((p) => new Option(`${p.nome} (${itensVisiveis(p).length})`, p.id)),
     new Option('＋ Nova playlist…', ''),
   );
   select.value = playlists[0]?.id ?? '';
@@ -1166,12 +1286,18 @@ formAddPlaylist.addEventListener('submit', async (evento) => {
   try {
     let p = playlists.find((x) => x.id === formAddPlaylist.playlist.value);
     if (!p) p = await criarPlaylist(formAddPlaylist.nome.value.trim(), []);
-    const novos = caminhosParaAdicionar.filter((c) => !p.videos.includes(c));
-    await salvarPlaylist(p, { videos: [...p.videos, ...novos] });
+    const jaTem = new Set(p.itens.map(chaveItem));
+    const novos = [];
+    for (const item of itensParaAdicionar) {
+      if (jaTem.has(chaveItem(item))) continue;
+      jaTem.add(chaveItem(item));
+      novos.push(item);
+    }
+    await salvarPlaylist(p, { itens: [...p.itens, ...novos] });
     dialogoAddPlaylist.close();
     notificar(novos.length
-      ? `${novos.length} ${novos.length === 1 ? 'vídeo adicionado' : 'vídeos adicionados'} à playlist “${p.nome}”.`
-      : `Esses vídeos já estavam na playlist “${p.nome}”.`);
+      ? `${contarItens(novos.length)} ${novos.length === 1 ? 'adicionado' : 'adicionados'} à playlist “${p.nome}”.`
+      : `Isso já estava na playlist “${p.nome}”.`);
   } catch (err) {
     $('#erro-add-playlist').textContent = err.message;
     $('#erro-add-playlist').hidden = false;

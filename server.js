@@ -52,7 +52,13 @@ function gravarJson(arquivo, dados) {
 
 const carregar = () => lerJson(DATA_FILE, []);
 const salvar = (itens) => gravarJson(DATA_FILE, itens);
-const carregarPlaylists = () => lerJson(PLAYLISTS_FILE, []);
+// Uma playlist tem "itens": obras da Biblioteca ({ tipo: 'obra', id }) ou vídeos avulsos
+// ({ tipo: 'video', caminho }). As playlists antigas só tinham "videos" e são convertidas ao ler.
+const carregarPlaylists = () => lerJson(PLAYLISTS_FILE, []).map((p) => {
+  if (Array.isArray(p.itens)) return p;
+  const { videos = [], ...resto } = p;
+  return { ...resto, itens: videos.map((caminho) => ({ tipo: 'video', caminho })) };
+});
 const salvarPlaylists = (playlists) => gravarJson(PLAYLISTS_FILE, playlists);
 
 function carregarConfig() {
@@ -78,7 +84,9 @@ function migrarPastas() {
   }
   const playlists = carregarPlaylists();
   if (playlists.length) {
-    for (const p of playlists) p.videos = (p.videos ?? []).map(completo);
+    for (const p of playlists) {
+      for (const item of p.itens) if (item.tipo === 'video') item.caminho = completo(item.caminho);
+    }
     salvarPlaylists(playlists);
   }
   const { pastaVideos, ...resto } = config;
@@ -309,7 +317,21 @@ function validarPlaylist(dados) {
   const nome = String(dados.nome ?? '').trim();
   if (!nome) throw new Error('Dê um nome para a playlist.');
   if (nome.length > 100) throw new Error('O nome da playlist pode ter no máximo 100 letras.');
-  return { nome, videos: validarCaminhos(dados.videos) };
+  // Aceita o formato antigo (só "videos") para não quebrar nada.
+  const brutos = dados.itens ?? validarCaminhos(dados.videos).map((caminho) => ({ tipo: 'video', caminho }));
+  if (!Array.isArray(brutos) || brutos.length > 5000) throw new Error('Lista de itens da playlist inválida.');
+  const itens = [];
+  const vistos = new Set();
+  for (const item of brutos) {
+    const valido = item && ((item.tipo === 'obra' && typeof item.id === 'string' && item.id && item.id.length <= 100)
+      || (item.tipo === 'video' && typeof item.caminho === 'string' && item.caminho && item.caminho.length <= 1000));
+    if (!valido) throw new Error('Lista de itens da playlist inválida.');
+    const chave = item.tipo === 'obra' ? 'obra:' + item.id : 'video:' + item.caminho;
+    if (vistos.has(chave)) continue; // a mesma obra ou vídeo só entra uma vez
+    vistos.add(chave);
+    itens.push(item.tipo === 'obra' ? { tipo: 'obra', id: item.id } : { tipo: 'video', caminho: item.caminho });
+  }
+  return { nome, itens };
 }
 
 // ---------- HTTP ----------
@@ -487,6 +509,12 @@ async function tratarApi(req, res, url) {
     if (id && req.method === 'DELETE') {
       itens.splice(indice, 1);
       salvar(itens);
+      // A obra removida sai também das playlists.
+      const playlists = carregarPlaylists();
+      if (playlists.some((p) => p.itens.some((i) => i.tipo === 'obra' && i.id === id))) {
+        for (const p of playlists) p.itens = p.itens.filter((i) => !(i.tipo === 'obra' && i.id === id));
+        salvarPlaylists(playlists);
+      }
       res.writeHead(204); return res.end();
     }
 
