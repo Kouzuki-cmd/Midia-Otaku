@@ -50,6 +50,7 @@ nav { display: grid; gap: 6px; }
 .nav-link:hover, .nav-link[aria-current] { background: var(--cartao); color: var(--texto); border-color: var(--borda); }
 .nav-link[aria-current] span { color: var(--destaque); }
 .tema { margin-top: auto; }
+.tema + .tema { margin-top: 0; }
 main { width: 100%; max-width: 1680px; margin-inline: auto; padding: 28px clamp(20px, 4vw, 58px) 48px; }
 .topo, .colecao-topo, .player-topo, .cabecalho-grupo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 main section { margin-top: 32px; }
@@ -215,3 +216,18 @@ dialog .notificacoes { position: sticky; bottom: 0; margin-left: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .cartao:hover { transform: none; }
 }
+
+/* Configurações */
+#config { width: min(780px, 96vw); }
+.config-secao { border: 1px solid var(--borda); border-radius: 10px; padding: 4px 14px 12px; margin-bottom: 14px; }
+.config-secao .subtitulo { margin-top: 12px; }
+.config-pastas { list-style: none; margin: 0 0 12px; padding: 0; max-height: 34vh; overflow: auto; }
+.config-pastas li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; border-top: 1px solid var(--borda); }
+.config-pastas li:first-child { border-top: 0; }
+.config-procurar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.config-sugestoes { background: var(--cartao); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+.config-adicionar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.config-adicionar label { margin-bottom: 0; flex: 1 1 260px; }
+label.config-opcao { display: flex; flex-direction: row; align-items: center; gap: 8px; flex: 1; margin: 0; cursor: pointer; }
+label.config-opcao input { width: 18px; height: 18px; }
+#btn-hentai[aria-pressed="true"] { border-color: var(--destaque); }

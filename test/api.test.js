@@ -12,6 +12,7 @@ const BASE = `${RAIZ}/api/midias`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'midias-teste-'));
 const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), 'videos-teste-'));
 const outraPasta = fs.mkdtempSync(path.join(os.tmpdir(), 'outra-teste-'));
+const procuraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'procura-teste-'));
 let servidor;
 
 async function req(metodo, url, corpo) {
@@ -30,7 +31,28 @@ before(async () => {
     id: 'antigo', titulo: 'Antigo', tipo: 'filme', status: 'concluido', nota: 7,
     episodioAtual: null, totalEpisodios: null, capaUrl: '',
     criadoEm: '2026-01-01T00:00:00.000Z', atualizadoEm: '2026-01-01T00:00:00.000Z',
+  }, {
+    // versão antiga: uma pasta só e vídeos com caminho relativo a ela
+    id: 'legado', titulo: 'Legado', tipo: 'anime', status: 'assistindo', nota: null,
+    episodioAtual: 1, totalEpisodios: 2, capaUrl: '', arquivos: ['Anime X/ep 2.mp4'],
+    criadoEm: '2026-01-01T00:00:00.000Z', atualizadoEm: '2026-01-01T00:00:00.000Z',
   }]));
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ pastaVideos: videosDir }));
+  fs.writeFileSync(path.join(dataDir, 'playlists.json'), JSON.stringify([
+    { id: 'pl-legado', nome: 'Antiga', videos: ['filme.mkv'] },
+  ]));
+
+  // "Discos" falsos para testar a busca de pastas com vídeos.
+  for (const p of ['Videos/Anime/Serie A', 'Videos/Anime/Serie B', 'Downloads', 'Documentos', 'Windows/Sistema']) {
+    fs.mkdirSync(path.join(procuraDir, p), { recursive: true });
+  }
+  fs.writeFileSync(path.join(procuraDir, 'Videos/Anime/Serie A/ep1.mp4'), 'xx');
+  fs.writeFileSync(path.join(procuraDir, 'Videos/Anime/Serie A/ep2.mp4'), 'xx');
+  fs.writeFileSync(path.join(procuraDir, 'Videos/Anime/Serie B/ep1.mkv'), 'xx');
+  fs.writeFileSync(path.join(procuraDir, 'Downloads/filme.mp4'), 'xx');
+  fs.writeFileSync(path.join(procuraDir, 'Downloads/pequeno.mp4'), 'x'); // pequeno demais: ignorado
+  fs.writeFileSync(path.join(procuraDir, 'Documentos/texto.txt'), 'xx');
+  fs.writeFileSync(path.join(procuraDir, 'Windows/Sistema/animacao.mp4'), 'xx'); // pasta do sistema
 
   // Vídeos falsos (só bytes) para testar listagem e streaming.
   fs.mkdirSync(path.join(videosDir, 'Anime X'));
@@ -41,14 +63,33 @@ before(async () => {
   fs.writeFileSync(path.join(outraPasta, 'outro.mp4'), 'x');
 
   servidor = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, VIDEOS_DIR: videosDir },
+    env: {
+      ...process.env, PORT: String(PORT), DATA_DIR: dataDir, VIDEOS_DIR: videosDir,
+      PROCURAR_EM: procuraDir, MIN_BYTES_VIDEO: '2',
+    },
   });
   await new Promise((resolve) => servidor.stdout.once('data', resolve));
 });
 
 after(() => {
   servidor.kill();
-  for (const d of [dataDir, videosDir, outraPasta]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [dataDir, videosDir, outraPasta, procuraDir]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const emVideos = (...partes) => path.join(videosDir, ...partes);
+const urlVideo = (c) => `${RAIZ}/video?c=${encodeURIComponent(c)}`;
+
+test('versão antiga: vídeos passam a ter o caminho completo', async () => {
+  const r = await req('GET', `${BASE}/legado`);
+  assert.deepStrictEqual(r.corpo.arquivos, [emVideos('Anime X', 'ep 2.mp4')]);
+  const p = await req('GET', `${RAIZ}/api/playlists/pl-legado`);
+  assert.deepStrictEqual(p.corpo.videos, [emVideos('filme.mkv')]);
+  const c = await req('GET', `${RAIZ}/api/config`);
+  assert.deepStrictEqual(c.corpo.pastas, [{ caminho: videosDir, existe: true }]);
+  assert.strictEqual(c.corpo.pastaVideosAntiga, videosDir);
+  assert.strictEqual(c.corpo.mostrarHentai, true);
+  await req('DELETE', `${BASE}/legado`);
+  await req('DELETE', `${RAIZ}/api/playlists/pl-legado`);
 });
 
 test('notas antigas (1 a 10) são convertidas para 1 a 100', async () => {
@@ -171,29 +212,32 @@ test('item inexistente retorna 404', async () => {
 
 test('lista os vídeos da pasta em ordem natural e ignora outros arquivos', async () => {
   const r = await req('GET', `${RAIZ}/api/videos`);
-  assert.deepStrictEqual(r.corpo.map((v) => v.caminho), ['Anime X/ep 2.mp4', 'Anime X/ep 10.mp4', 'filme.mkv']);
-  assert.strictEqual(r.corpo[0].pasta, 'Anime X');
+  assert.deepStrictEqual(r.corpo.map((v) => v.caminho),
+    [emVideos('Anime X', 'ep 2.mp4'), emVideos('Anime X', 'ep 10.mp4'), emVideos('filme.mkv')]);
+  assert.strictEqual(r.corpo[0].pasta, emVideos('Anime X'));
   assert.strictEqual(r.corpo[0].tamanho, 100);
 });
 
 test('toca vídeo inteiro e por partes (Range)', async () => {
-  let r = await fetch(`${RAIZ}/video?c=${encodeURIComponent('filme.mkv')}`);
+  const filme = emVideos('filme.mkv');
+  let r = await fetch(urlVideo(filme));
   assert.strictEqual(r.status, 200);
   assert.strictEqual(await r.text(), '0123456789');
 
-  r = await fetch(`${RAIZ}/video?c=${encodeURIComponent('filme.mkv')}`, { headers: { Range: 'bytes=2-5' } });
+  r = await fetch(urlVideo(filme), { headers: { Range: 'bytes=2-5' } });
   assert.strictEqual(r.status, 206);
   assert.strictEqual(r.headers.get('content-range'), 'bytes 2-5/10');
   assert.strictEqual(await r.text(), '2345');
 
-  r = await fetch(`${RAIZ}/video?c=${encodeURIComponent('filme.mkv')}`, { headers: { Range: 'bytes=8-' } });
+  r = await fetch(urlVideo(filme), { headers: { Range: 'bytes=8-' } });
   assert.strictEqual(await r.text(), '89');
 });
 
-test('não deixa acessar arquivos fora da pasta de vídeos', async () => {
-  const fora = path.relative(videosDir, path.join(outraPasta, 'outro.mp4'));
-  for (const c of [fora, path.join(outraPasta, 'outro.mp4'), 'leia-me.txt', 'nao-existe.mp4']) {
-    const r = await fetch(`${RAIZ}/video?c=${encodeURIComponent(c)}`);
+test('não deixa acessar arquivos fora das pastas de vídeos', async () => {
+  const fora = path.join(outraPasta, 'outro.mp4');
+  for (const c of [fora, emVideos('..', path.basename(outraPasta), 'outro.mp4'), 'filme.mkv',
+    emVideos('leia-me.txt'), emVideos('nao-existe.mp4'), videosDir + '-falsa' + path.sep + 'x.mp4']) {
+    const r = await fetch(urlVideo(c));
     assert.strictEqual(r.status, 404, c);
   }
 });
@@ -223,23 +267,47 @@ test('aberto pelo atalho, desliga sozinho quando ninguém usa', async () => {
   }
 });
 
-test('configuração da pasta de vídeos', async () => {
-  let r = await req('GET', `${RAIZ}/api/config`);
-  assert.strictEqual(r.corpo.pastaVideos, videosDir);
-  assert.strictEqual(r.corpo.pastaExiste, true);
-
-  r = await req('PUT', `${RAIZ}/api/config`, { pastaVideos: path.join(videosDir, 'nao-existe') });
+test('configuração: várias pastas de vídeos e mostrar/esconder hentai', async () => {
+  let r = await req('PUT', `${RAIZ}/api/config`, { pastas: [path.join(videosDir, 'nao-existe')] });
   assert.strictEqual(r.status, 400);
-  r = await req('PUT', `${RAIZ}/api/config`, { pastaVideos: 'relativa' });
+  r = await req('PUT', `${RAIZ}/api/config`, { pastas: ['relativa'] });
+  assert.strictEqual(r.status, 400);
+  r = await req('PUT', `${RAIZ}/api/config`, { mostrarHentai: 'sim' });
   assert.strictEqual(r.status, 400);
 
-  // aceita caminho entre aspas (como o "Copiar como caminho" do Windows)
-  r = await req('PUT', `${RAIZ}/api/config`, { pastaVideos: `"${outraPasta}"` });
+  // aceita caminho entre aspas (como o "Copiar como caminho" do Windows);
+  // uma subpasta de outra pasta da lista é descartada (os vídeos já aparecem)
+  r = await req('PUT', `${RAIZ}/api/config`, { pastas: [videosDir, `"${outraPasta}"`, emVideos('Anime X')] });
   assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.corpo.pastas.map((p) => p.caminho), [videosDir, outraPasta]);
   r = await req('GET', `${RAIZ}/api/videos`);
-  assert.deepStrictEqual(r.corpo.map((v) => v.caminho), ['outro.mp4']);
+  assert.strictEqual(r.corpo.length, 4);
+  assert.ok(r.corpo.some((v) => v.caminho === path.join(outraPasta, 'outro.mp4')));
+  assert.strictEqual((await fetch(urlVideo(path.join(outraPasta, 'outro.mp4')))).status, 200);
+
+  // tirando a pasta da lista, os vídeos dela somem e deixam de tocar
+  r = await req('PUT', `${RAIZ}/api/config`, { pastas: [outraPasta], mostrarHentai: false });
+  assert.strictEqual(r.corpo.mostrarHentai, false);
+  assert.strictEqual((await fetch(urlVideo(emVideos('filme.mkv')))).status, 404);
+  r = await req('GET', `${RAIZ}/api/videos`);
+  assert.deepStrictEqual(r.corpo.map((v) => v.nome), ['outro.mp4']);
+
+  // salvar só uma opção não apaga a outra
+  r = await req('PUT', `${RAIZ}/api/config`, { mostrarHentai: true });
+  assert.deepStrictEqual(r.corpo.pastas.map((p) => p.caminho), [outraPasta]);
 
   // a conversão de notas não roda de novo
   const config = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8'));
   assert.strictEqual(config.escalaNota, 100);
+});
+
+test('procura pastas com vídeos no PC', async () => {
+  const r = await req('POST', `${RAIZ}/api/procurar-pastas`);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.corpo.completo, true);
+  // Serie A e Serie B ficam agrupadas em "Anime"; pasta do sistema e vídeo minúsculo são ignorados
+  assert.deepStrictEqual(r.corpo.pastas, [
+    { caminho: path.join(procuraDir, 'Downloads'), quantidade: 1 },
+    { caminho: path.join(procuraDir, 'Videos', 'Anime'), quantidade: 3 },
+  ]);
 });

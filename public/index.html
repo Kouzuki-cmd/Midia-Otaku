@@ -18,6 +18,7 @@
       <button id="btn-playlists" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">≡</span> Playlists</button>
       <button id="btn-config" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> Configurações</button>
     </nav>
+    <button id="btn-hentai" class="nav-link tema" aria-pressed="true">🔞 Esconder hentai</button>
     <button id="tema" class="nav-link tema">☀ Tema claro</button>
   </aside>
   <main id="biblioteca">
@@ -235,23 +236,49 @@
     </form>
   </dialog>
 
-  <!-- Configuração da pasta de vídeos -->
-  <dialog id="config" aria-labelledby="config-titulo">
-    <form id="form-config" method="dialog">
-      <h2 id="config-titulo">Pasta de vídeos</h2>
-      <p class="detalhe">
-        Escolha a pasta do seu PC onde ficam os vídeos baixados. O app mostra os vídeos dela e das subpastas.
-        Dica: no Explorador de Arquivos, clique com o botão direito na pasta e escolha <strong>"Copiar como caminho"</strong>, depois cole aqui.
-      </p>
-      <label>Caminho da pasta
-        <input name="pastaVideos" required placeholder="C:\Users\Voce\Videos">
-      </label>
+  <!-- Configurações -->
+  <dialog id="config" class="dialogo-grande" aria-labelledby="config-titulo">
+    <div class="config-corpo">
+      <h2 id="config-titulo">Configurações</h2>
+
+      <section class="config-secao" aria-labelledby="config-pastas-titulo">
+        <h3 id="config-pastas-titulo" class="subtitulo">Pastas de vídeos</h3>
+        <p class="detalhe">O app mostra os vídeos dessas pastas e de todas as subpastas. Pode ser de qualquer disco ou HD externo.</p>
+        <ul id="config-pastas" class="config-pastas"></ul>
+
+        <div class="config-procurar">
+          <button type="button" id="config-procurar" class="btn primario">🔎 Procurar vídeos no PC todo</button>
+          <span id="config-procurando" class="detalhe" role="status" hidden>Procurando em todos os discos… isso pode levar até 1 minuto e meio.</span>
+        </div>
+        <div id="config-sugestoes" class="config-sugestoes" hidden>
+          <p id="config-sugestoes-resumo" class="detalhe"></p>
+          <ul id="config-sugestoes-lista" class="config-pastas"></ul>
+          <button type="button" id="config-adicionar-sugestoes" class="btn primario">＋ Adicionar as marcadas</button>
+        </div>
+
+        <form id="form-config-pasta" class="config-adicionar">
+          <label>Ou adicione uma pasta pelo caminho
+            <input name="pasta" required placeholder="D:\Videos">
+          </label>
+          <button type="submit" class="btn">Adicionar</button>
+        </form>
+        <p class="detalhe">Dica: no Explorador de Arquivos, clique com o botão direito na pasta e escolha <strong>"Copiar como caminho"</strong>, depois cole acima.</p>
+      </section>
+
+      <section class="config-secao" aria-labelledby="config-adulto-titulo">
+        <h3 id="config-adulto-titulo" class="subtitulo">Conteúdo adulto</h3>
+        <label class="config-opcao">
+          <input type="checkbox" id="config-mostrar-hentai">
+          <span>Mostrar hentai no app</span>
+        </label>
+        <p class="detalhe">Desmarcado, somem da Biblioteca, da Galeria e das playlists os itens do tipo Hentai, os vídeos ligados a eles e os que estão em pastas com "hentai" no nome. Nada é apagado. O botão 🔞 no topo faz a mesma coisa.</p>
+      </section>
+
       <p id="erro-config" role="alert" class="erro" hidden></p>
       <div class="acoes">
-        <button type="button" id="config-cancelar" class="btn">Cancelar</button>
-        <button type="submit" class="btn primario">Salvar</button>
+        <button type="button" id="config-fechar" class="btn">Fechar</button>
       </div>
-    </form>
+    </div>
   </dialog>
 
   <dialog id="confirmacao" aria-labelledby="titulo-confirmacao">

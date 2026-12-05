@@ -27,8 +27,8 @@ const NOMES_STATUS = {
 const ICONES_TIPO = { filme: '🎬', serie: '📺', anime: '🌸', hentai: '🔞' };
 
 let midias = [];
-let videos = [];          // vídeos encontrados na pasta do PC
-let config = null;        // { pastaVideos, pastaExiste }
+let videos = [];          // vídeos encontrados nas pastas do PC
+let config = null;        // { pastas: [{ caminho, existe }], mostrarHentai, pastaVideosAntiga }
 let editandoId = null;
 let selecionados = new Set(); // vídeos marcados no formulário
 let generosSelecionados = new Set(); // gêneros marcados no formulário
@@ -48,8 +48,33 @@ const erroForm = $('#erro-form');
 const camposEpisodios = $('#campos-episodios');
 
 const ordemNatural = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
-const nomeArquivo = (caminho) => caminho.split('/').pop();
+const nomeArquivo = (caminho) => caminho.split(/[\\/]/).pop();
 const urlVideo = (caminho) => `/video?c=${encodeURIComponent(caminho)}`;
+
+// Caminho mais curto para mostrar: "Anime\Serie\ep 1.mp4" em vez de "D:\Videos\Anime\Serie\ep 1.mp4".
+function caminhoCurto(caminho) {
+  const raiz = (config?.pastas ?? []).map((p) => p.caminho.replace(/[\\/]+$/, ''))
+    .filter((p) => caminho.toLowerCase() === p.toLowerCase()
+      || caminho.toLowerCase().startsWith(p.toLowerCase() + '\\') || caminho.startsWith(p + '/'))
+    .sort((a, b) => b.length - a.length)[0];
+  if (!raiz) return caminho;
+  const nomeRaiz = nomeArquivo(raiz) || raiz;
+  return nomeRaiz + caminho.slice(raiz.length);
+}
+
+// ---------- Mostrar / esconder hentai ----------
+
+const mostrandoHentai = () => config?.mostrarHentai !== false;
+const midiaVisivel = (m) => mostrandoHentai() || m.tipo !== 'hentai';
+const midiasVisiveis = () => midias.filter(midiaVisivel);
+
+// Com o hentai escondido, some também o vídeo ligado a um item hentai ou que fica numa pasta "Hentai".
+function videoOculto(caminho) {
+  if (mostrandoHentai()) return false;
+  if (caminho.split(/[\\/]/).some((parte) => /hentai/i.test(parte))) return true;
+  return midias.some((m) => m.tipo === 'hentai' && (m.arquivos ?? []).includes(caminho));
+}
+const videosVisiveis = () => videos.filter((v) => !videoOculto(v.caminho));
 
 
 const statusIcones = { quero_ver: '◷', assistindo: '▶', concluido: '✓', abandonado: '⊘' };
@@ -126,7 +151,10 @@ function recarregar() {
 
 async function carregarBiblioteca() {
   try {
-    midias = await api('GET', '/api/midias');
+    // A configuração vem junto na primeira vez: ela diz se o hentai deve aparecer.
+    const [lista, cfg] = await Promise.all([api('GET', '/api/midias'), config ? null : api('GET', '/api/config')]);
+    midias = lista;
+    if (cfg) aplicarConfig(cfg);
     carregado = true;
     clearTimeout(reconexao);
     reconexao = null;
@@ -144,10 +172,39 @@ async function carregarBiblioteca() {
 
 async function carregarVideos() {
   try {
-    [config, videos] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/videos')]);
+    const [cfg, lista] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/videos')]);
+    aplicarConfig(cfg);
+    videos = lista;
   } catch {
     videos = [];
   }
+}
+
+const temPastaDisponivel = () => (config?.pastas ?? []).some((p) => p.existe);
+
+function aplicarConfig(cfg) {
+  config = cfg;
+  migrarPosicoesAntigas();
+  atualizarBotaoHentai();
+}
+
+// Antes, "onde você parou" em cada vídeo era guardado pelo caminho relativo à única pasta de vídeos.
+// Agora os vídeos usam o caminho completo; copia as posições antigas para o formato novo (uma vez só).
+function migrarPosicoesAntigas() {
+  const antiga = config?.pastaVideosAntiga;
+  if (!antiga || ler('posicoes-migradas')) return;
+  try {
+    const prefixo = 'midia:posicao:' + antiga + ':';
+    const base = antiga.replace(/[\\/]+$/, '');
+    const separador = base.includes('\\') ? '\\' : '/';
+    for (const chave of Object.keys(localStorage)) {
+      if (!chave.startsWith(prefixo)) continue;
+      const relativo = chave.slice(prefixo.length).split('/').join(separador);
+      localStorage.setItem('midia:posicao:' + base + separador + relativo, localStorage.getItem(chave));
+      localStorage.removeItem(chave);
+    }
+  } catch { /* armazenamento indisponível */ }
+  guardar('posicoes-migradas', 'true');
 }
 
 // Salva um item já existente com algumas mudanças (usado pelo +1 ep e pelo player).
@@ -181,7 +238,7 @@ function progresso(m) {
 }
 function itensFiltrados() {
   const termo = normalizar(busca.value.trim());
-  return midias
+  return midiasVisiveis()
     .filter((m) => !termo || normalizar(m.titulo).includes(termo))
     .filter((m) => !filtroTipo.value || m.tipo === filtroTipo.value)
     .filter((m) => !filtroStatus.value || m.status === filtroStatus.value)
@@ -301,11 +358,12 @@ function criarCartao(m) {
 
 function renderizarPainel() {
   const estatisticas = $('#estatisticas');
-  const notas = midias.map((item) => item.nota).filter((nota) => nota != null);
+  const visiveis = midiasVisiveis();
+  const notas = visiveis.map((item) => item.nota).filter((nota) => nota != null);
   const media = notas.length ? new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
     .format(notas.reduce((soma, nota) => soma + nota, 0) / notas.length) : '—';
   const dados = Object.entries(NOMES_STATUS).map(([status, rotulo]) =>
-    [rotulo, midias.filter((item) => item.status === status).length]);
+    [rotulo, visiveis.filter((item) => item.status === status).length]);
   dados.push(['Nota média', media]);
   estatisticas.replaceChildren(...dados.map(([rotulo, valor]) => {
     const bloco = criar('div');
@@ -314,7 +372,7 @@ function renderizarPainel() {
   }));
   estatisticas.hidden = false;
 
-  const recentes = midias.filter((item) => item.status === 'assistindo').sort(maisRecente).slice(0, 4);
+  const recentes = visiveis.filter((item) => item.status === 'assistindo').sort(maisRecente).slice(0, 4);
   $('#continuar').hidden = !recentes.length;
   $('#recentes').replaceChildren(...recentes.map((item) => {
     const assistivel = item.arquivos?.length;
@@ -330,7 +388,7 @@ function renderizarPainel() {
 // Preenche o filtro de gênero com os gêneros que existem na biblioteca.
 function atualizarFiltroGenero() {
   const atual = filtroGenero.value;
-  const todos = [...new Set(midias.flatMap((m) => m.generos ?? []))].sort(ordemNatural);
+  const todos = [...new Set(midiasVisiveis().flatMap((m) => m.generos ?? []))].sort(ordemNatural);
   const opcoes = [new Option('Todos os gêneros', '')];
   for (const g of todos) opcoes.push(new Option(g, g));
   filtroGenero.replaceChildren(...opcoes);
@@ -346,11 +404,13 @@ function renderizar() {
   const indiceBotao = cartao ? [...cartao.querySelectorAll('button')].indexOf(foco) : -1;
   const itens = itensFiltrados();
   lista.replaceChildren(...itens.map(criarCartao));
-  contador.textContent = itens.length + ' de ' + midias.length + (midias.length === 1 ? ' item' : ' itens');
+  const total = midiasVisiveis().length;
+  contador.textContent = itens.length + ' de ' + total + (total === 1 ? ' item' : ' itens');
   $('#estado-vazio').hidden = itens.length > 0;
-  vazio.textContent = midias.length ? 'Nenhuma mídia corresponde aos filtros.' : 'Sua biblioteca está vazia.';
+  vazio.textContent = total ? 'Nenhuma mídia corresponde aos filtros.'
+    : midias.length ? 'O hentai está escondido. Clique em "🔞 Mostrar hentai" para ver de novo.' : 'Sua biblioteca está vazia.';
   const acao = $('#acao-vazio');
-  acao.textContent = midias.length ? 'Limpar filtros' : 'Adicionar primeira mídia';
+  acao.textContent = total ? 'Limpar filtros' : midias.length ? '🔞 Mostrar hentai' : 'Adicionar primeira mídia';
   acao.disabled = !midias.length && offline;
   renderizarPainel();
   if (indiceBotao >= 0 && !document.querySelector('dialog[open]')) {
@@ -408,11 +468,11 @@ function renderizarArquivos() {
   const caixa = $('#arquivos-lista');
   $('#arquivos-contagem').textContent = selecionados.size ? `(${selecionados.size} selecionado(s))` : '';
 
-  if (!config || !config.pastaExiste) {
-    aviso.textContent = 'Nenhuma pasta de vídeos configurada. Clique em "📁 Pasta de vídeos" no topo para escolher.';
+  if (!temPastaDisponivel()) {
+    aviso.textContent = 'Nenhuma pasta de vídeos configurada. Clique em "⚙ Configurações" no topo para escolher.';
     aviso.hidden = false;
   } else if (!videos.length) {
-    aviso.textContent = `Nenhum vídeo encontrado em ${config.pastaVideos}`;
+    aviso.textContent = 'Nenhum vídeo encontrado nas pastas escolhidas.';
     aviso.hidden = false;
   } else {
     aviso.hidden = true;
@@ -420,8 +480,8 @@ function renderizarArquivos() {
 
   const termo = normalizar($('#arquivos-busca').value.trim());
   // Vídeos já vinculados aparecem primeiro (inclusive os que sumiram da pasta).
-  const caminhos = [...new Set([...[...selecionados].sort(ordemNatural), ...videos.map((v) => v.caminho)])];
-  const visiveis = caminhos.filter((c) => !termo || normalizar(c).includes(termo));
+  const caminhos = [...new Set([...[...selecionados].sort(ordemNatural), ...videosVisiveis().map((v) => v.caminho)])];
+  const visiveis = caminhos.filter((c) => !termo || normalizar(caminhoCurto(c)).includes(termo));
   const existentes = new Set(videos.map((v) => v.caminho));
 
   const fragmento = document.createDocumentFragment();
@@ -434,7 +494,9 @@ function renderizarArquivos() {
       if (marcar.checked) selecionados.add(caminho); else selecionados.delete(caminho);
       $('#arquivos-contagem').textContent = selecionados.size ? `(${selecionados.size} selecionado(s))` : '';
     };
-    rotulo.append(marcar, criar('span', '', caminho));
+    const texto = criar('span', '', caminhoCurto(caminho));
+    texto.title = caminho;
+    rotulo.append(marcar, texto);
     if (!existentes.has(caminho)) rotulo.append(criar('span', 'erro', ' (arquivo não encontrado)'));
     fragmento.append(rotulo);
   }
@@ -582,7 +644,7 @@ function limparContagem() {
 }
 
 function chavePosicao(caminho) {
-  return 'posicao:' + (config?.pastaVideos ?? '') + ':' + caminho;
+  return 'posicao:' + caminho;
 }
 
 function guardarPosicao() {
@@ -772,12 +834,17 @@ function formatarTamanho(bytes) {
 
 function renderizarGaleria() {
   const caixa = $('#galeria-lista');
-  $('#galeria-pasta').textContent = config && config.pastaExiste
-    ? `Pasta: ${config.pastaVideos} — ${videos.length} vídeo(s)`
-    : 'Nenhuma pasta de vídeos configurada. Clique em "📁 Pasta de vídeos" no topo para escolher.';
+  const disponiveis = videosVisiveis();
+  const pastas = config?.pastas ?? [];
+  const desligadas = pastas.filter((p) => !p.existe).length;
+  $('#galeria-pasta').textContent = temPastaDisponivel()
+    ? `${disponiveis.length} vídeo(s) em ${pastas.length} ${pastas.length === 1 ? 'pasta' : 'pastas'}`
+      + (desligadas ? ` · ${desligadas} pasta(s) não encontrada(s), talvez num HD desligado` : '')
+      + (disponiveis.length < videos.length ? ' · hentai escondido' : '')
+    : 'Nenhuma pasta de vídeos configurada. Clique em "⚙ Configurações" no topo para escolher.';
 
   const termo = normalizar($('#galeria-busca').value.trim());
-  const visiveis = videos.filter((v) => !termo || normalizar(v.caminho).includes(termo));
+  const visiveis = disponiveis.filter((v) => !termo || normalizar(caminhoCurto(v.caminho)).includes(termo));
   const vinculos = new Map();
   for (const m of midias) for (const a of m.arquivos ?? []) vinculos.set(a, m);
 
@@ -792,14 +859,17 @@ function renderizarGaleria() {
   for (const [pasta, itens] of grupos) {
     const bloco = criar('section', 'grupo-galeria');
     const cabecalho = criar('div', 'cabecalho-grupo');
-    cabecalho.append(criar('h3', '', pasta || '(pasta principal)'));
+    const nomePasta = nomeArquivo(pasta) || pasta;
+    const tituloPasta = criar('h3', '', caminhoCurto(pasta));
+    tituloPasta.title = pasta;
+    cabecalho.append(tituloPasta);
     const assistirPasta = criar('button', 'btn pequeno', '▶ Assistir pasta');
-    assistirPasta.onclick = () => abrirPlayer({ fila: itens.map((v) => v.caminho), titulo: pasta || 'Vídeos' });
+    assistirPasta.onclick = () => abrirPlayer({ fila: itens.map((v) => v.caminho), titulo: nomePasta });
     const criarItem = criar('button', 'btn pequeno', '+ Criar item com a pasta');
     criarItem.onclick = () => {
       galeria.close();
       abrirFormulario(null, {
-        titulo: pasta ? pasta.split('/').pop() : '',
+        titulo: nomePasta,
         tipo: itens.length > 1 ? 'anime' : 'filme',
         arquivos: itens.map((v) => v.caminho),
       });
@@ -807,7 +877,7 @@ function renderizarGaleria() {
     const pastaPlaylist = criar('button', 'btn pequeno', '≡ Adicionar à playlist');
     pastaPlaylist.onclick = () => abrirAdicionarPlaylist(
       itens.map((v) => v.caminho),
-      `${itens.length} ${itens.length === 1 ? 'vídeo' : 'vídeos'} de “${pasta || 'pasta principal'}”`,
+      `${itens.length} ${itens.length === 1 ? 'vídeo' : 'vídeos'} de “${nomePasta}”`,
     );
     cabecalho.append(assistirPasta, criarItem, pastaPlaylist);
     bloco.append(cabecalho);
@@ -833,11 +903,11 @@ function renderizarGaleria() {
   }
   caixa.replaceChildren(...blocos);
   if (!blocos.length) {
-    const mensagem = videos.length ? 'Nenhum vídeo encontrado com essa busca.' :
-      config?.pastaExiste ? 'Nenhum vídeo encontrado nessa pasta.' : 'Escolha uma pasta de vídeos nas configurações.';
+    const mensagem = disponiveis.length ? 'Nenhum vídeo encontrado com essa busca.' :
+      temPastaDisponivel() ? 'Nenhum vídeo encontrado nas pastas escolhidas.' : 'Escolha as pastas de vídeos nas configurações.';
     caixa.append(criar('p', 'vazio', mensagem));
-    if (!config?.pastaExiste) {
-      const configurar = criar('button', 'btn', 'Configurar pasta');
+    if (!disponiveis.length) {
+      const configurar = criar('button', 'btn', 'Escolher pastas de vídeos');
       configurar.onclick = abrirConfig;
       caixa.append(configurar);
     }
@@ -915,6 +985,7 @@ function renderizarPlaylistAtual() {
 
   // Vídeos da playlist, com mover para cima/baixo e remover.
   $('#playlist-videos').replaceChildren(...p.videos.map((caminho, i) => {
+    if (videoOculto(caminho)) return null; // hentai escondido
     const li = criar('li');
     const nomeVideo = criar('span', 'nome-video', nomeArquivo(caminho));
     nomeVideo.title = caminho;
@@ -936,24 +1007,26 @@ function renderizarPlaylistAtual() {
     if (!existentes.has(caminho)) li.append(criar('span', 'erro detalhe', '(não encontrado)'));
     li.append(subir, descer, tirar);
     return li;
-  }));
+  }).filter(Boolean));
 
   // Vídeos da pasta que ainda não estão na playlist.
   const termo = normalizar($('#playlist-busca').value.trim());
   const naPlaylist = new Set(p.videos);
-  const disponiveis = videos.filter((v) => !naPlaylist.has(v.caminho) && (!termo || normalizar(v.caminho).includes(termo)));
+  const disponiveis = videosVisiveis()
+    .filter((v) => !naPlaylist.has(v.caminho) && (!termo || normalizar(caminhoCurto(v.caminho)).includes(termo)));
   const ul = $('#playlist-disponiveis');
   ul.replaceChildren(...disponiveis.slice(0, 300).map((v) => {
     const li = criar('li');
     const adicionar = criar('button', 'btn pequeno', '＋');
     adicionar.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
     adicionar.onclick = () => alterarVideosPlaylist(p, [...new Set([...videosAtuais(p), v.caminho])]);
-    const nomeVideo = criar('span', 'nome-video', v.caminho);
+    const nomeVideo = criar('span', 'nome-video', caminhoCurto(v.caminho));
+    nomeVideo.title = v.caminho;
     li.append(adicionar, nomeVideo, criar('span', 'detalhe', formatarTamanho(v.tamanho)));
     return li;
   }));
   if (!disponiveis.length) {
-    ul.append(criar('li', 'detalhe', videos.length ? 'Nenhum outro vídeo encontrado.' : 'Nenhum vídeo na pasta. Configure a pasta de vídeos.'));
+    ul.append(criar('li', 'detalhe', videos.length ? 'Nenhum outro vídeo encontrado.' : 'Nenhum vídeo encontrado. Escolha as pastas de vídeos nas Configurações.'));
   }
 }
 
@@ -981,11 +1054,13 @@ function moverNaPlaylist(p, i, direcao) {
 const videosAtuais = (p) => (playlists.find((x) => x.id === p.id) ?? p).videos;
 
 function tocarPlaylist(p, inicio = null) {
-  if (!p.videos.length) return;
+  const fila = p.videos.filter((c) => !videoOculto(c));
+  if (!fila.length) return;
+  const indice = inicio === null ? 0 : Math.max(0, fila.indexOf(p.videos[inicio]));
   dialogoPlaylists.close();
   // Sem início definido, abre a lista para escolher; com início, toca dali.
-  abrirPlayer({ fila: [...p.videos], indice: inicio ?? 0, titulo: p.nome });
-  if (inicio !== null && p.videos.length > 1) tocar(inicio);
+  abrirPlayer({ fila, indice, titulo: p.nome });
+  if (inicio !== null && fila.length > 1) tocar(indice);
 }
 
 async function abrirPlaylists(selecionar = null) {
@@ -1104,31 +1179,165 @@ formAddPlaylist.addEventListener('submit', async (evento) => {
   }
 });
 
-// ---------- Configuração da pasta ----------
+// ---------- Configurações ----------
 
 const dialogoConfig = $('#config');
-const formConfig = $('#form-config');
+const formConfigPasta = $('#form-config-pasta');
+let pastasMudaram = false;
+
+function mostrarErroConfig(mensagem) {
+  $('#erro-config').textContent = mensagem;
+  $('#erro-config').hidden = !mensagem;
+}
+
+// Salva as configurações no servidor (cada mudança é salva na hora, sem botão "Salvar").
+async function salvarConfig(mudancas) {
+  mostrarErroConfig('');
+  try {
+    aplicarConfig(await api('PUT', '/api/config', mudancas));
+    if (mudancas.pastas) pastasMudaram = true;
+    renderizarConfig();
+    return true;
+  } catch (err) {
+    mostrarErroConfig(err.message);
+    return false;
+  }
+}
+
+const caminhosPastas = () => (config?.pastas ?? []).map((p) => p.caminho);
+
+function renderizarConfig() {
+  const ul = $('#config-pastas');
+  const pastas = config?.pastas ?? [];
+  ul.replaceChildren(...pastas.map((p) => {
+    const li = criar('li');
+    li.append(criar('span', 'nome-video', p.caminho));
+    if (!p.existe) li.append(criar('span', 'erro detalhe', '(não encontrada, talvez num HD desligado)'));
+    const tirar = criar('button', 'btn pequeno perigo', '✕ Tirar');
+    tirar.type = 'button';
+    tirar.setAttribute('aria-label', 'Tirar a pasta ' + p.caminho);
+    tirar.onclick = () => salvarConfig({ pastas: caminhosPastas().filter((c) => c !== p.caminho) });
+    li.append(tirar);
+    return li;
+  }));
+  if (!pastas.length) ul.append(criar('li', 'detalhe', 'Nenhuma pasta escolhida ainda. Use o botão abaixo para procurar.'));
+  $('#config-mostrar-hentai').checked = mostrandoHentai();
+}
 
 async function abrirConfig() {
-  $('#erro-config').hidden = true;
-  try { config = await api('GET', '/api/config'); } catch { /* usa o que tiver */ }
-  formConfig.pastaVideos.value = config?.pastaVideos ?? '';
+  mostrarErroConfig('');
+  pastasMudaram = false;
+  $('#config-sugestoes').hidden = true;
+  try { aplicarConfig(await api('GET', '/api/config')); } catch { /* usa o que tiver */ }
+  renderizarConfig();
   dialogoConfig.showModal();
 }
 
-formConfig.addEventListener('submit', async (evento) => {
+formConfigPasta.addEventListener('submit', async (evento) => {
   evento.preventDefault();
-  try {
-    config = await api('PUT', '/api/config', { pastaVideos: formConfig.pastaVideos.value });
-    dialogoConfig.close();
-    await abrirGaleria();
-    notificar('Pasta de vídeos atualizada.');
-  } catch (err) {
-    $('#erro-config').textContent = err.message;
-    $('#erro-config').hidden = false;
+  const pasta = formConfigPasta.pasta.value.trim();
+  if (await salvarConfig({ pastas: [...caminhosPastas(), pasta] })) {
+    formConfigPasta.reset();
+    notificar('Pasta adicionada.');
   }
 });
-$('#config-cancelar').onclick = () => dialogoConfig.close();
+
+$('#config-procurar').onclick = async () => {
+  const botao = $('#config-procurar');
+  botao.disabled = true;
+  $('#config-procurando').hidden = false;
+  $('#config-sugestoes').hidden = true;
+  mostrarErroConfig('');
+  try {
+    const resultado = await api('POST', '/api/procurar-pastas');
+    const jaTem = new Set(caminhosPastas());
+    const novas = resultado.pastas.filter((s) => !jaTem.has(s.caminho)
+      && !caminhosPastas().some((c) => s.caminho.toLowerCase().startsWith(c.toLowerCase().replace(/[\\/]+$/, '') + '\\')));
+    const total = resultado.pastas.reduce((soma, s) => soma + s.quantidade, 0);
+    $('#config-sugestoes-resumo').textContent = !resultado.pastas.length
+      ? 'Não encontrei vídeos no PC (fora das pastas do sistema).'
+      : !novas.length
+        ? `Encontrei ${total} vídeo(s), e todas as pastas já estão na sua lista.`
+        : `Encontrei vídeos em ${novas.length} pasta(s) que ainda não estão na lista. Desmarque as que não quiser:`
+          + (resultado.completo ? '' : ' (a busca parou no tempo limite; alguns discos podem não ter sido vistos por inteiro)');
+    $('#config-sugestoes-lista').replaceChildren(...novas.map((s) => {
+      const li = criar('li');
+      const rotulo = criar('label', 'config-opcao');
+      const marcar = document.createElement('input');
+      marcar.type = 'checkbox';
+      marcar.checked = true;
+      marcar.value = s.caminho;
+      rotulo.append(marcar, criar('span', 'nome-video', s.caminho),
+        criar('span', 'detalhe', `${s.quantidade} ${s.quantidade === 1 ? 'vídeo' : 'vídeos'}`));
+      li.append(rotulo);
+      return li;
+    }));
+    $('#config-adicionar-sugestoes').hidden = !novas.length;
+    $('#config-sugestoes').hidden = false;
+  } catch (err) {
+    mostrarErroConfig('Não foi possível procurar: ' + err.message);
+  } finally {
+    botao.disabled = false;
+    $('#config-procurando').hidden = true;
+  }
+};
+
+$('#config-adicionar-sugestoes').onclick = async () => {
+  const marcadas = [...$('#config-sugestoes-lista').querySelectorAll('input:checked')].map((i) => i.value);
+  if (!marcadas.length) return mostrarErroConfig('Marque pelo menos uma pasta.');
+  if (await salvarConfig({ pastas: [...caminhosPastas(), ...marcadas] })) {
+    $('#config-sugestoes').hidden = true;
+    notificar(`${marcadas.length} pasta(s) adicionada(s).`);
+  }
+};
+
+$('#config-mostrar-hentai').addEventListener('change', (evento) => mudarMostrarHentai(evento.target.checked));
+$('#config-fechar').onclick = () => dialogoConfig.close();
+dialogoConfig.addEventListener('close', async () => {
+  if (!pastasMudaram) return;
+  pastasMudaram = false;
+  await carregarVideos();
+  if (galeria.open) renderizarGaleria();
+});
+
+// ---------- Botão de esconder / mostrar hentai ----------
+
+function atualizarBotaoHentai() {
+  const mostrar = mostrandoHentai();
+  const botao = $('#btn-hentai');
+  botao.textContent = mostrar ? '🔞 Esconder hentai' : '🔞 Mostrar hentai';
+  botao.setAttribute('aria-pressed', String(!mostrar));
+  botao.title = mostrar ? 'Esconder tudo que for hentai' : 'Voltar a mostrar o hentai';
+  // Some também das opções de tipo (filtro e formulário).
+  for (const opcao of document.querySelectorAll('#filtro-tipo option[value="hentai"], #formulario select[name="tipo"] option[value="hentai"]')) {
+    opcao.hidden = !mostrar;
+    opcao.disabled = !mostrar;
+  }
+  if (!mostrar && filtroTipo.value === 'hentai') filtroTipo.value = '';
+}
+
+async function mudarMostrarHentai(mostrar) {
+  const anterior = config?.mostrarHentai;
+  if (config) config.mostrarHentai = mostrar; // muda na hora; desfaz se não conseguir salvar
+  atualizarTudoHentai();
+  try {
+    aplicarConfig(await api('PUT', '/api/config', { mostrarHentai: mostrar }));
+  } catch (err) {
+    if (config) config.mostrarHentai = anterior;
+    notificar('Não foi possível salvar: ' + err.message);
+  }
+  atualizarTudoHentai();
+}
+
+function atualizarTudoHentai() {
+  atualizarBotaoHentai();
+  renderizar();
+  if (dialogoConfig.open) renderizarConfig();
+  if (galeria.open) renderizarGaleria();
+  if (dialogoPlaylists.open) renderizarPlaylists();
+}
+
+$('#btn-hentai').onclick = () => mudarMostrarHentai(!mostrandoHentai());
 
 // ---------- Eventos ----------
 
@@ -1180,6 +1389,7 @@ aplicarVisualizacao();
 ordem.addEventListener('change', renderizar);
 
 $('#acao-vazio').onclick = () => {
+  if (midias.length && !midiasVisiveis().length) return mudarMostrarHentai(true);
   if (!midias.length) {
     if (!$('#btn-adicionar').disabled) abrirFormulario();
     return;

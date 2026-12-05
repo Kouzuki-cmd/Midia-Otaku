@@ -1,7 +1,7 @@
 // Servidor simples do App Mídia Otaku.
 // Usa apenas módulos nativos do Node (sem dependências).
 // Os dados ficam salvos em data/midias.json e as configurações em data/config.json.
-// Os vídeos são lidos de uma pasta do seu PC escolhida no app (padrão: sua pasta "Vídeos").
+// Os vídeos são lidos das pastas do seu PC escolhidas no app (padrão: sua pasta "Vídeos").
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -56,7 +56,37 @@ const carregarPlaylists = () => lerJson(PLAYLISTS_FILE, []);
 const salvarPlaylists = (playlists) => gravarJson(PLAYLISTS_FILE, playlists);
 
 function carregarConfig() {
-  return { pastaVideos: PASTA_VIDEOS_PADRAO, ...lerJson(CONFIG_FILE, {}) };
+  const config = lerJson(CONFIG_FILE, {});
+  return {
+    ...config,
+    pastas: Array.isArray(config.pastas) ? config.pastas : (pastaExiste(PASTA_VIDEOS_PADRAO) ? [PASTA_VIDEOS_PADRAO] : []),
+    mostrarHentai: config.mostrarHentai !== false,
+  };
+}
+
+// Antes o app tinha uma pasta só ("pastaVideos") e guardava os vídeos com o caminho relativo a ela.
+// Agora aceita várias pastas, então os vídeos passam a ser guardados com o caminho completo.
+function migrarPastas() {
+  const config = lerJson(CONFIG_FILE, {});
+  if (Array.isArray(config.pastas)) return;
+  const antiga = config.pastaVideos || PASTA_VIDEOS_PADRAO;
+  const completo = (c) => (path.isAbsolute(c) ? c : path.join(antiga, c));
+  const itens = carregar();
+  if (itens.some((i) => i.arquivos?.length)) {
+    for (const i of itens) if (i.arquivos) i.arquivos = i.arquivos.map(completo);
+    salvar(itens);
+  }
+  const playlists = carregarPlaylists();
+  if (playlists.length) {
+    for (const p of playlists) p.videos = (p.videos ?? []).map(completo);
+    salvarPlaylists(playlists);
+  }
+  const { pastaVideos, ...resto } = config;
+  gravarJson(CONFIG_FILE, {
+    ...resto,
+    pastas: pastaExiste(antiga) ? [path.resolve(antiga)] : [],
+    pastaVideosAntiga: path.resolve(antiga), // usado pelo app para não perder onde você parou nos vídeos
+  });
 }
 
 // A nota era de 1 a 10 e passou a ser de 1 a 100. Na primeira vez que a versão nova roda,
@@ -78,41 +108,115 @@ function pastaExiste(pasta) {
   try { return fs.statSync(pasta).isDirectory(); } catch { return false; }
 }
 
-// Lista os vídeos da pasta (e subpastas). Caminhos são relativos à pasta e usam "/".
-function listarVideos(raiz) {
-  const videos = [];
-  const pilha = [''];
-  while (pilha.length && videos.length < MAX_VIDEOS) {
-    const rel = pilha.pop();
+// Pastas do sistema e de programas: nunca têm vídeos seus e deixariam a busca bem lenta.
+const PASTAS_IGNORADAS = new Set(['windows', 'program files', 'program files (x86)', 'programdata', 'appdata',
+  'system volume information', 'recovery', 'perflogs', 'node_modules', 'msocache', 'config.msi',
+  'windows.old', 'onedrivetemp', 'steamapps', 'xboxgames', 'windowsapps',
+  // programas e jogos instalados guardam vídeos internos (telas de abertura, etc.) nessas pastas
+  'riot games', 'epic games', 'ea games', 'resources', 'assets', 'cache', 'temp', 'tmp']);
+const ignorarPasta = (nome) => nome.startsWith('.') || nome.startsWith('$') || PASTAS_IGNORADAS.has(nome.toLowerCase());
+const ehVideo = (nome) => Boolean(MIME_VIDEO[path.extname(nome).toLowerCase()]);
+
+// Percorre uma pasta e as subpastas, chamando aoAchar(pasta, entrada) para cada vídeo.
+// É assíncrono para o app não travar enquanto procura em discos grandes.
+async function percorrer(raiz, aoAchar, { limiteMs = Infinity, parar = () => false } = {}) {
+  const prazo = Date.now() + limiteMs;
+  const pilha = [raiz];
+  let completo = true;
+  while (pilha.length) {
+    if (parar() || Date.now() > prazo) { completo = false; break; }
+    const pasta = pilha.pop();
     let entradas;
-    try { entradas = fs.readdirSync(path.join(raiz, rel), { withFileTypes: true }); } catch { continue; }
+    try { entradas = await fs.promises.readdir(pasta, { withFileTypes: true }); } catch { continue; }
     for (const e of entradas) {
-      if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
-      const relFilho = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) pilha.push(relFilho);
-      else if (e.isFile() && MIME_VIDEO[path.extname(e.name).toLowerCase()]) {
-        let tamanho = 0;
-        try { tamanho = fs.statSync(path.join(raiz, relFilho)).size; } catch { /* ignora */ }
-        videos.push({ caminho: relFilho, nome: e.name, pasta: rel, tamanho });
-      }
+      if (e.isDirectory()) { if (!ignorarPasta(e.name)) pilha.push(path.join(pasta, e.name)); }
+      else if (e.isFile() && ehVideo(e.name)) await aoAchar(pasta, e);
     }
   }
-  return videos.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+  return completo;
 }
 
-// Converte um caminho relativo em absoluto, garantindo que fique dentro da pasta de vídeos.
-function resolverVideo(raiz, relativo) {
-  const base = path.resolve(raiz);
-  const absoluto = path.resolve(base, relativo);
-  if (absoluto !== base && !absoluto.startsWith(base + path.sep)) return null;
-  return absoluto;
+async function tamanhoDe(arquivo) {
+  try { return (await fs.promises.stat(arquivo)).size; } catch { return 0; }
+}
+
+// Lista os vídeos de todas as pastas escolhidas. "caminho" é o caminho completo do arquivo.
+async function listarVideos(pastas) {
+  const vistos = new Map();
+  for (const raiz of pastas) {
+    if (!pastaExiste(raiz)) continue;
+    await percorrer(raiz, async (pasta, e) => {
+      const caminho = path.join(pasta, e.name);
+      if (vistos.has(caminho)) return;
+      vistos.set(caminho, { caminho, nome: e.name, pasta, tamanho: await tamanhoDe(caminho) });
+    }, { parar: () => vistos.size >= MAX_VIDEOS });
+  }
+  return [...vistos.values()].sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+}
+
+// Discos do PC (C:\, D:\...). Fora do Windows, a pasta pessoal.
+function discos() {
+  if (process.platform !== 'win32') return [os.homedir()];
+  return 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `${l}:\\`).filter(pastaExiste);
+}
+
+// Procura vídeos em todos os discos e sugere as pastas onde eles estão.
+// Em vez de listar cada subpasta, sobe até a pasta que agrupa os vídeos (ex.: D:\Videos\Anime).
+async function procurarPastas(raizes = discos(), limiteMs = 90 * 1000) {
+  // Ignora vídeos minúsculos (animações de programas, etc.). Nos testes, o limite é trocado.
+  const MIN_BYTES = Number(process.env.MIN_BYTES_VIDEO ?? 2 * 1024 * 1024);
+  const diretos = new Map();
+  const completo = await Promise.all(raizes.map((raiz) => percorrer(raiz, async (pasta, e) => {
+    if (await tamanhoDe(path.join(pasta, e.name)) < MIN_BYTES) return;
+    diretos.set(pasta, (diretos.get(pasta) ?? 0) + 1);
+  }, { limiteMs }))).then((r) => r.every(Boolean));
+
+  // Soma os vídeos de cada pasta com os das subpastas e anota quais subpastas têm vídeos.
+  const total = new Map();
+  const filhos = new Map();
+  for (const [pasta, n] of diretos) {
+    let atual = pasta;
+    while (true) {
+      total.set(atual, (total.get(atual) ?? 0) + n);
+      if (raizes.includes(atual)) break;
+      const pai = path.dirname(atual);
+      if (pai === atual) break;
+      if (!filhos.has(pai)) filhos.set(pai, new Set());
+      filhos.get(pai).add(atual);
+      atual = pai;
+    }
+  }
+
+  // Discos inteiros e a pasta do usuário não são sugeridos (seriam grandes demais): desce para as subpastas.
+  const naoSugerir = new Set([...raizes, path.dirname(os.homedir()), os.homedir()].map((p) => path.resolve(p)));
+  const sugestoes = [];
+  const descer = (pasta) => {
+    const sub = [...(filhos.get(pasta) ?? [])];
+    if (!naoSugerir.has(path.resolve(pasta)) && (diretos.has(pasta) || sub.length !== 1)) {
+      sugestoes.push({ caminho: pasta, quantidade: total.get(pasta) });
+      return;
+    }
+    for (const s of sub) descer(s);
+  };
+  for (const r of raizes) if (total.has(r)) descer(r);
+  sugestoes.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+  return { pastas: sugestoes, completo };
+}
+
+// Só toca arquivos que estão dentro de uma das pastas escolhidas.
+function dentroDasPastas(arquivo, pastas) {
+  const absoluto = path.resolve(arquivo);
+  return pastas.some((p) => {
+    const base = path.resolve(p);
+    return absoluto.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+  });
 }
 
 function servirVideo(req, res, url) {
-  const relativo = url.searchParams.get('c') || '';
-  const { pastaVideos } = carregarConfig();
-  const arquivo = resolverVideo(pastaVideos, relativo);
-  const tipo = MIME_VIDEO[path.extname(relativo).toLowerCase()];
+  const pedido = url.searchParams.get('c') || '';
+  const { pastas } = carregarConfig();
+  const arquivo = path.isAbsolute(pedido) && dentroDasPastas(pedido, pastas) ? path.resolve(pedido) : null;
+  const tipo = MIME_VIDEO[path.extname(pedido).toLowerCase()];
   let stat;
   try { stat = arquivo && tipo ? fs.statSync(arquivo) : null; } catch { stat = null; }
   if (!stat || !stat.isFile()) { res.writeHead(404); return res.end('Vídeo não encontrado'); }
@@ -255,22 +359,53 @@ function servirArquivo(req, res) {
   });
 }
 
-async function tratarConfig(req, res) {
-  if (req.method === 'GET') {
-    const config = carregarConfig();
-    return responderJson(res, 200, { ...config, pastaExiste: pastaExiste(config.pastaVideos) });
+// O que o app recebe: cada pasta com a informação se ela existe (um HD externo pode estar desligado).
+function configParaApp(config) {
+  return {
+    pastas: config.pastas.map((caminho) => ({ caminho, existe: pastaExiste(caminho) })),
+    mostrarHentai: config.mostrarHentai,
+    pastaVideosAntiga: config.pastaVideosAntiga ?? null,
+  };
+}
+
+function validarPastas(lista, atuais) {
+  if (!Array.isArray(lista) || lista.length > 100 || lista.some((p) => typeof p !== 'string')) {
+    throw new Error('Lista de pastas inválida.');
   }
+  const pastas = [];
+  for (const bruto of lista) {
+    const pasta = bruto.trim().replace(/^"(.*)"$/, '$1');
+    if (!pasta || !path.isAbsolute(pasta)) {
+      throw new Error('Informe o caminho completo da pasta, por exemplo C:\\Users\\Voce\\Videos');
+    }
+    const resolvida = path.resolve(pasta);
+    // Pastas já salvas podem estar num HD desligado: continuam na lista. Novas precisam existir.
+    if (!atuais.includes(resolvida) && !pastaExiste(resolvida)) {
+      throw new Error(`A pasta "${pasta}" não existe ou não pode ser aberta.`);
+    }
+    if (!pastas.includes(resolvida)) pastas.push(resolvida);
+  }
+  // Se uma pasta está dentro de outra da lista, ela é desnecessária (os vídeos já aparecem).
+  return pastas.filter((p) => !pastas.some((outra) => outra !== p && dentroDasPastas(p, [outra])));
+}
+
+async function tratarConfig(req, res) {
+  if (req.method === 'GET') return responderJson(res, 200, configParaApp(carregarConfig()));
   if (req.method === 'PUT') {
-    const { pastaVideos } = await lerCorpo(req);
-    const pasta = String(pastaVideos ?? '').trim().replace(/^"(.*)"$/, '$1');
-    if (!pasta || !path.isAbsolute(pasta)) throw new Error('Informe o caminho completo da pasta, por exemplo C:\\Users\\Voce\\Videos');
-    if (!pastaExiste(pasta)) throw new Error('Essa pasta não existe ou não pode ser aberta.');
-    const config = { ...carregarConfig(), pastaVideos: path.resolve(pasta) };
+    const corpo = await lerCorpo(req);
+    const config = carregarConfig();
+    if (corpo.pastas !== undefined) config.pastas = validarPastas(corpo.pastas, config.pastas);
+    if (corpo.mostrarHentai !== undefined) {
+      if (typeof corpo.mostrarHentai !== 'boolean') throw new Error('Valor inválido para "mostrar hentai".');
+      config.mostrarHentai = corpo.mostrarHentai;
+    }
     gravarJson(CONFIG_FILE, config);
-    return responderJson(res, 200, { ...config, pastaExiste: true });
+    return responderJson(res, 200, configParaApp(config));
   }
   return responderJson(res, 405, { erro: 'Método não permitido.' });
 }
+
+let procurando = null; // uma busca por vez, mesmo que o botão seja clicado de novo
 
 async function tratarPlaylists(req, res, id) {
   const playlists = carregarPlaylists();
@@ -311,9 +446,14 @@ async function tratarApi(req, res, url) {
     if (partes[1] === 'config' && partes.length === 2) return await tratarConfig(req, res);
 
     if (partes[1] === 'videos' && partes.length === 2 && req.method === 'GET') {
-      const { pastaVideos } = carregarConfig();
-      if (!pastaExiste(pastaVideos)) return responderJson(res, 200, []);
-      return responderJson(res, 200, listarVideos(pastaVideos));
+      return responderJson(res, 200, await listarVideos(carregarConfig().pastas));
+    }
+
+    if (partes[1] === 'procurar-pastas' && partes.length === 2 && req.method === 'POST') {
+      // PROCURAR_EM permite testar com pastas falsas (separadas por ";") em vez dos discos do PC.
+      const raizes = process.env.PROCURAR_EM ? process.env.PROCURAR_EM.split(';') : undefined;
+      if (!procurando) procurando = procurarPastas(raizes).finally(() => { procurando = null; });
+      return responderJson(res, 200, await procurando);
     }
 
     if (partes[1] === 'playlists' && partes.length <= 3) return await tratarPlaylists(req, res, partes[2]);
@@ -397,6 +537,7 @@ servidor.on('error', (err) => {
 });
 
 migrarEscalaNota();
+migrarPastas();
 
 servidor.listen(PORT, '127.0.0.1', () => {
   console.log(`App Mídia Otaku rodando em http://localhost:${PORT}`);

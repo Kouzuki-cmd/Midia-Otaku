@@ -16,9 +16,10 @@ App simples para organizar os **filmes, séries e animes** que você quer ver, e
 
 ## Assistir vídeos do seu PC
 
-1. Clique em **📁 Pasta de vídeos** e informe a pasta onde ficam seus vídeos baixados
-   (o padrão é a sua pasta "Vídeos"). Dica: no Explorador de Arquivos, clique com o botão direito
-   na pasta → **Copiar como caminho** e cole no app. Subpastas também são lidas.
+1. Clique em **⚙ Configurações** e depois em **🔎 Procurar vídeos no PC todo**: o app procura em todos
+   os discos (C:, D:, HDs externos...), mostra as pastas onde achou vídeos e você marca quais quer.
+   Também dá para adicionar uma pasta pelo caminho ou tirar uma pasta da lista. Subpastas também são lidas.
+   (Pastas do Windows, de programas e de jogos são ignoradas na busca.)
 2. Abra a **🎞️ Galeria de vídeos** para ver tudo o que tem na pasta. Dá para assistir qualquer vídeo,
    assistir uma pasta inteira em sequência, ou clicar em **+ Criar item com a pasta**
    (ótimo para uma temporada de anime: cada vídeo vira um episódio).
@@ -31,6 +32,9 @@ mas depende do codec do arquivo. AVI e WMV não são suportados pelos navegadore
 
 Os vídeos **não são copiados nem movidos**: o app só lê os arquivos onde eles já estão.
 Remover um item do app não apaga nenhum vídeo.
+
+## Esconder o hentai
+ botão **🔞 Esconder hentai** no menu (ou a opção em **⚙ Configurações**) esconde da Biblioteca, Galeria e das playlists os itens do tipo Hentai, os vídeos ligados a eles e os vídeos em pastas "hentai" no nome. Clique em **🔞 Mostrar hentai** para ver tudo de novo. Nada é apagado.
 
 ## Requisitos
 
@@ -79,7 +83,7 @@ $env:PORT = 8080; npm start
 
 ## Onde ficam os dados
 
-Tudo fica na pasta `data/`: `midias.json` (seus itens) e `config.json` (a pasta de vídeos escolhida).
+Tudo fica na pasta `data/`: `midias.json` (seus itens) e `config.json` (pastas de vídeos e se o hentai aparece).
 Para fazer backup, basta copiar essa pasta. Ela não é enviada para o Git (está no `.gitignore`).
 
 > Notas antigas, da época em que a escala era de 1 a 10, são convertidas sozinhas para a escala nova na primeira vez que o app abre (7 → 70).
@@ -104,4 +108,4 @@ npm test
 | `test/api.test.js` | Testes automáticos da API |
 
 O servidor só aceita conexões do próprio computador (`127.0.0.1`), então outras pessoas na rede não conseguem acessar seus dados nem seus vídeos.
-O app também só entrega arquivos de vídeo que estejam dentro da pasta de vídeos escolhida.
+O app também só entrega arquivos de vídeo que estejam dentro das pastas de vídeos escolhidas.
