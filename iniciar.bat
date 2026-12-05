@@ -9,6 +9,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" http://localhost:3000
+rem Abre o navegador 2 segundos depois, quando o servidor ja estiver pronto.
+start "" /b cmd /c "ping -n 3 127.0.0.1 >nul & start "" http://127.0.0.1:3000"
 node server.js
 pause

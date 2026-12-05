@@ -39,9 +39,25 @@ Em **⚙ Configurações**, desmarque **Mostrar hentai no app**: somem da Biblio
 playlists os itens do tipo Hentai, os vídeos ligados a eles e os vídeos em pastas com "hentai" no nome.
 Marque de novo para ver tudo. Nada é apagado.
 
+## Como baixar e instalar (Windows)
+
+1. Instale o **[Node.js](https://nodejs.org/)** (versão "LTS", 20 ou mais recente). É só avançar no instalador.
+2. Aqui no GitHub, clique no botão verde **Code** → **Download ZIP**.
+3. Antes de extrair: clique com o botão direito no ZIP → **Propriedades** → marque **Desbloquear** → **OK**.
+   (Assim o Windows não reclama dos scripts que vieram da internet.)
+4. Extraia o ZIP para um lugar fixo, por exemplo `C:\Users\SeuNome\Midia-Otaku`.
+   Não use o app de dentro do ZIP nem da pasta Downloads, se você costuma limpá-la.
+5. Na pasta extraída, clique com o botão direito em `criar-atalho.ps1` → **Executar com o PowerShell**.
+   Isso cria o atalho **Midia Otaku** na Área de Trabalho e no Menu Iniciar.
+6. Abra pelo atalho. Na primeira vez, vá em **⚙ Configurações** → **🔎 Procurar vídeos no PC todo**.
+
+Para atualizar depois: baixe o ZIP de novo e extraia **por cima** da pasta antiga.
+A pasta `data` (sua lista, notas e playlists) não vem no ZIP, então ela não é apagada.
+
 ## Requisitos
 
 - [Node.js](https://nodejs.org/) 20 ou mais recente (testado com o Node 24)
+- Windows 10 ou 11 para o atalho (o servidor em si também roda em Linux e macOS com `npm start`)
 
 Não precisa instalar mais nada: o app não usa bibliotecas externas, então **não é necessário rodar `npm install`**.
 
