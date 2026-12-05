@@ -16,6 +16,7 @@
       <a class="nav-link" href="#biblioteca" aria-current="page"><span aria-hidden="true">▦</span> Biblioteca</a>
       <button id="btn-galeria" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">▤</span> Galeria de vídeos</button>
       <button id="btn-playlists" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">≡</span> Playlists</button>
+      <button id="btn-wallpapers" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">🖼️</span> Wallpapers</button>
       <button id="btn-estatisticas" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">📊</span> Estatísticas</button>
       <button id="btn-config" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> Configurações</button>
     </nav>
@@ -49,6 +50,7 @@
           <option value="serie">Séries</option>
           <option value="anime">Animes</option>
           <option value="hentai">Hentai</option>
+          <option value="nsfw">NSFW</option>
         </select>
         <select id="filtro-status" aria-label="Filtrar por status">
           <option value="">Todos os status</option>
@@ -101,6 +103,7 @@
             <option value="serie">Série</option>
             <option value="anime">Anime</option>
             <option value="hentai">Hentai</option>
+            <option value="nsfw">NSFW</option>
           </select>
         </label>
         <label>Status
@@ -291,13 +294,28 @@
         <p class="detalhe">Dica: no Explorador de Arquivos, clique com o botão direito na pasta e escolha <strong>"Copiar como caminho"</strong>, depois cole acima.</p>
       </section>
 
+      <section class="config-secao" aria-labelledby="config-wallpapers-titulo">
+        <h3 id="config-wallpapers-titulo" class="subtitulo">Pastas de wallpapers</h3>
+        <p class="detalhe">A aba Wallpapers mostra as imagens (JPG, PNG, BMP e WebP) dessas pastas e das subpastas.</p>
+        <ul id="config-pastas-wallpapers" class="config-pastas"></ul>
+        <div class="config-procurar">
+          <button type="button" id="config-usar-imagens" class="btn" hidden>＋ Usar minha pasta Imagens</button>
+        </div>
+        <form id="form-config-wallpaper" class="config-adicionar">
+          <label>Adicionar uma pasta pelo caminho
+            <input name="pasta" required placeholder="D:\Wallpapers">
+          </label>
+          <button type="submit" class="btn">Adicionar</button>
+        </form>
+      </section>
+
       <section class="config-secao" aria-labelledby="config-adulto-titulo">
         <h3 id="config-adulto-titulo" class="subtitulo">Conteúdo adulto</h3>
         <label class="config-opcao">
           <input type="checkbox" id="config-mostrar-hentai">
-          <span>Mostrar hentai no app</span>
+          <span>Mostrar conteúdo adulto no app (hentai e NSFW)</span>
         </label>
-        <p class="detalhe">Desmarcado, somem da Biblioteca, da Galeria e das playlists os itens do tipo Hentai, os vídeos ligados a eles e os que estão em pastas com "hentai" no nome. Nada é apagado.</p>
+        <p class="detalhe">Desmarcado, somem de todo o app (Biblioteca, destaque, Galeria, Wallpapers, playlists e estatísticas) os itens do tipo Hentai e NSFW, os vídeos ligados a eles e os arquivos em pastas com "hentai", "nsfw", "porn" ou "+18" no nome. Nada é apagado.</p>
       </section>
 
       <p id="erro-config" role="alert" class="erro" hidden></p>
@@ -375,6 +393,37 @@
     </dl>
     <div class="acoes">
       <button type="button" id="atalhos-fechar" class="btn">Fechar</button>
+    </div>
+  </dialog>
+
+  <!-- Wallpapers -->
+  <dialog id="wallpapers" class="dialogo-grande" aria-labelledby="wallpapers-titulo">
+    <div class="player-topo">
+      <h2 id="wallpapers-titulo">Wallpapers</h2>
+      <button type="button" id="wallpapers-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <p id="wallpapers-info" class="detalhe"></p>
+    <div class="filtros">
+      <input id="wallpapers-busca" type="search" aria-label="Buscar wallpaper" placeholder="Buscar wallpaper...">
+      <button type="button" id="wallpapers-pastas" class="btn">⚙ Pastas de wallpapers</button>
+    </div>
+    <div id="wallpapers-grade" class="wallpapers-grade"></div>
+  </dialog>
+
+  <!-- Ver um wallpaper em tamanho grande -->
+  <dialog id="wallpaper-ver" class="dialogo-grande" aria-labelledby="wallpaper-ver-titulo">
+    <div class="player-topo">
+      <h2 id="wallpaper-ver-titulo"></h2>
+      <button type="button" id="wallpaper-ver-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <div class="wallpaper-palco">
+      <button type="button" id="wallpaper-anterior" class="btn wallpaper-seta" aria-label="Wallpaper anterior">‹</button>
+      <img id="wallpaper-imagem" alt="">
+      <button type="button" id="wallpaper-proximo" class="btn wallpaper-seta" aria-label="Próximo wallpaper">›</button>
+    </div>
+    <div class="linha wallpaper-acoes">
+      <span id="wallpaper-detalhes" class="detalhe"></span>
+      <button type="button" id="wallpaper-definir" class="btn primario">🖥️ Definir como wallpaper do PC</button>
     </div>
   </dialog>
 

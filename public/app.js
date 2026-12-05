@@ -1,6 +1,11 @@
 // Interface do App Mídia Otaku (JavaScript puro, sem frameworks).
 
-const NOMES_TIPO = { filme: 'Filme', serie: 'Série', anime: 'Anime', hentai: 'Hentai' };
+const NOMES_TIPO = { filme: 'Filme', serie: 'Série', anime: 'Anime', hentai: 'Hentai', nsfw: 'NSFW' };
+// Tipos de conteúdo adulto: somem do app quando "Mostrar conteúdo adulto" está desmarcado.
+const TIPOS_ADULTOS = new Set(['hentai', 'nsfw']);
+const ehAdulto = (tipo) => TIPOS_ADULTOS.has(tipo);
+// Vídeos e wallpapers em pastas com esses nomes também são tratados como conteúdo adulto.
+const PASTA_ADULTA = /hentai|nsfw|porn|\+18/i;
 
 // Gêneros sugeridos no formulário, por tipo. Também dá para digitar outros.
 const GENEROS = {
@@ -17,6 +22,8 @@ const GENEROS = {
   hentai: ['BDSM', 'Comédia', 'Elfas', 'Escritório', 'Fantasia', 'Ficção científica', 'Futanari', 'Harém',
     'Histórico', 'Isekai', 'MILF', 'Monster girl', 'NTR', 'Romance', 'Súcubos e demônias', 'Tentáculos',
     'Vanilla', 'Yaoi', 'Yuri'],
+  nsfw: ['Amador', 'BDSM', 'Casal', 'Cosplay', 'Fetiche', 'Gay', 'Grupo', 'Lésbico', 'MILF', 'Massagem', 'POV',
+    'Profissional', 'Romântico', 'Softcore', 'Solo', 'Trans', 'Vintage'],
 };
 const NOMES_STATUS = {
   quero_ver: 'Quero ver',
@@ -24,7 +31,7 @@ const NOMES_STATUS = {
   concluido: 'Concluído',
   abandonado: 'Abandonado',
 };
-const ICONES_TIPO = { filme: '🎬', serie: '📺', anime: '🌸', hentai: '🔞' };
+const ICONES_TIPO = { filme: '🎬', serie: '📺', anime: '🌸', hentai: '🔞', nsfw: '💋' };
 
 let midias = [];
 let videos = [];          // vídeos encontrados nas pastas do PC
@@ -71,17 +78,17 @@ function caminhoCurto(caminho) {
 // ---------- Mostrar / esconder hentai ----------
 
 const mostrandoHentai = () => config?.mostrarHentai !== false;
-const midiaVisivel = (m) => mostrandoHentai() || m.tipo !== 'hentai';
+const midiaVisivel = (m) => mostrandoHentai() || !ehAdulto(m.tipo);
 const midiasVisiveis = () => midias.filter(midiaVisivel);
 
 // Com o hentai escondido, some também o vídeo ligado a um item hentai ou que fica numa pasta "Hentai".
 let cacheHentai = { midias: null, caminhos: new Set() };
 function videoOculto(caminho) {
   if (mostrandoHentai()) return false;
-  if (/hentai/i.test(caminho)) return true;
+  if (PASTA_ADULTA.test(caminho)) return true;
   // Monta a lista de vídeos ligados a itens hentai só quando a biblioteca muda (fica rápido com muitos vídeos).
   if (cacheHentai.midias !== midias) {
-    cacheHentai = { midias, caminhos: new Set(midias.filter((m) => m.tipo === 'hentai').flatMap((m) => m.arquivos ?? [])) };
+    cacheHentai = { midias, caminhos: new Set(midias.filter((m) => ehAdulto(m.tipo)).flatMap((m) => m.arquivos ?? [])) };
   }
   return cacheHentai.caminhos.has(caminho);
 }
@@ -879,8 +886,8 @@ const dataLocal = (d = new Date()) => `${d.getFullYear()}-${doisDigitos(d.getMon
 
 function contextoDoVideo(item, caminho) {
   const m = item ?? midias.find((x) => (x.arquivos ?? []).includes(caminho));
-  if (m) return { chave: m.id, hentai: m.tipo === 'hentai' };
-  const hentai = /hentai/i.test(caminho);
+  if (m) return { chave: m.id, hentai: ehAdulto(m.tipo) };
+  const hentai = PASTA_ADULTA.test(caminho);
   return { chave: hentai ? '_avulso_h' : '_avulso', hentai };
 }
 
@@ -1752,6 +1759,7 @@ async function salvarConfig(mudancas) {
 }
 
 const caminhosPastas = () => (config?.pastas ?? []).map((p) => p.caminho);
+const caminhosWallpapers = () => (config?.pastasWallpapers ?? []).map((p) => p.caminho);
 
 function renderizarConfig() {
   const ul = $('#config-pastas');
@@ -1768,6 +1776,24 @@ function renderizarConfig() {
     return li;
   }));
   if (!pastas.length) ul.append(criar('li', 'detalhe', 'Nenhuma pasta escolhida ainda. Use o botão abaixo para procurar.'));
+
+  // Pastas de wallpapers
+  const pastasWp = config?.pastasWallpapers ?? [];
+  const ulWp = $('#config-pastas-wallpapers');
+  ulWp.replaceChildren(...pastasWp.map((p) => {
+    const li = criar('li');
+    li.append(criar('span', 'nome-video', p.caminho));
+    if (!p.existe) li.append(criar('span', 'erro detalhe', '(não encontrada, talvez num HD desligado)'));
+    const tirar = criar('button', 'btn pequeno perigo', '✕ Tirar');
+    tirar.type = 'button';
+    tirar.setAttribute('aria-label', 'Tirar a pasta de wallpapers ' + p.caminho);
+    tirar.onclick = () => salvarConfig({ pastasWallpapers: caminhosWallpapers().filter((c) => c !== p.caminho) });
+    li.append(tirar);
+    return li;
+  }));
+  if (!pastasWp.length) ulWp.append(criar('li', 'detalhe', 'Nenhuma pasta de wallpapers ainda.'));
+  const imagens = config?.pastaImagens;
+  $('#config-usar-imagens').hidden = !imagens || caminhosWallpapers().includes(imagens);
   $('#config-mostrar-hentai').checked = mostrandoHentai();
 }
 
@@ -1838,9 +1864,23 @@ $('#config-adicionar-sugestoes').onclick = async () => {
   }
 };
 
+$('#form-config-wallpaper').addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  const campo = evento.target.pasta;
+  if (await salvarConfig({ pastasWallpapers: [...caminhosWallpapers(), campo.value.trim()] })) {
+    evento.target.reset();
+    notificar('Pasta de wallpapers adicionada.');
+  }
+});
+$('#config-usar-imagens').onclick = async () => {
+  if (await salvarConfig({ pastasWallpapers: [...caminhosWallpapers(), config.pastaImagens] })) {
+    notificar('Pasta Imagens adicionada.');
+  }
+};
 $('#config-mostrar-hentai').addEventListener('change', (evento) => mudarMostrarHentai(evento.target.checked));
 $('#config-fechar').onclick = () => dialogoConfig.close();
 dialogoConfig.addEventListener('close', async () => {
+  if (dialogoWallpapers.open) carregarWallpapers(); // as pastas podem ter mudado
   if (!pastasMudaram) return;
   pastasMudaram = false;
   await carregarVideos();
@@ -1852,11 +1892,11 @@ dialogoConfig.addEventListener('close', async () => {
 function atualizarBotaoHentai() {
   const mostrar = mostrandoHentai();
   // Some também das opções de tipo (filtro e formulário).
-  for (const opcao of document.querySelectorAll('#filtro-tipo option[value="hentai"], #formulario select[name="tipo"] option[value="hentai"]')) {
+  for (const opcao of document.querySelectorAll('#filtro-tipo option[value="hentai"], #filtro-tipo option[value="nsfw"], #formulario select[name="tipo"] option[value="hentai"], #formulario select[name="tipo"] option[value="nsfw"]')) {
     opcao.hidden = !mostrar;
     opcao.disabled = !mostrar;
   }
-  if (!mostrar && filtroTipo.value === 'hentai') filtroTipo.value = '';
+  if (!mostrar && ehAdulto(filtroTipo.value)) filtroTipo.value = '';
 }
 
 async function mudarMostrarHentai(mostrar) {
@@ -1879,6 +1919,8 @@ function atualizarTudoHentai() {
   if (galeria.open) renderizarGaleria();
   if (dialogoPlaylists.open) renderizarPlaylists();
   if (dialogoEstatisticas.open) abrirEstatisticas();
+  if (dialogoWallpapers.open) renderizarWallpapers();
+  if (dialogoVerWallpaper.open) dialogoVerWallpaper.close();
 }
 
 // ---------- Página da obra ----------
@@ -2071,6 +2113,10 @@ async function buscarCapa() {
     form.titulo.focus();
     return;
   }
+  if (form.tipo.value === 'nsfw') {
+    status.textContent = 'A busca de capa não funciona para NSFW. Cole a URL de uma imagem no campo acima.';
+    return;
+  }
   const botao = $('#buscar-capa');
   botao.disabled = true;
   status.textContent = `Procurando capas para “${titulo}”…`;
@@ -2130,7 +2176,7 @@ function calcularEstatisticas(historico) {
     let s = 0;
     let e = 0;
     for (const [chave, valor] of Object.entries(itens)) {
-      if (!mostrar && (valor.h || porId.get(chave)?.tipo === 'hentai')) continue;
+      if (!mostrar && (valor.h || ehAdulto(porId.get(chave)?.tipo))) continue;
       s += valor.s ?? 0;
       e += valor.e ?? 0;
       porObra.set(chave, (porObra.get(chave) ?? 0) + (valor.s ?? 0));
@@ -2220,8 +2266,8 @@ function renderizarEstatisticas(historico) {
 
   // Biblioteca
   const linhas = [
-    ...Object.entries(NOMES_TIPO).filter(([t]) => t !== 'hentai' || mostrandoHentai())
-      .map(([t, nome]) => [nome + (t === 'serie' ? 's' : t === 'hentai' ? '' : 's'), visiveis.filter((m) => m.tipo === t).length]),
+    ...Object.entries(NOMES_TIPO).filter(([t]) => !ehAdulto(t) || mostrandoHentai())
+      .map(([t, nome]) => [ehAdulto(t) ? nome : nome + 's', visiveis.filter((m) => m.tipo === t).length]),
     ['Episódios marcados como vistos', visiveis.reduce((soma, m) => soma + (m.tipo === 'filme' ? 0 : m.episodioAtual ?? 0), 0)],
     ['Concluídos', visiveis.filter((m) => m.status === 'concluido').length],
   ];
@@ -2245,6 +2291,159 @@ async function abrirEstatisticas() {
   if (!dialogoEstatisticas.open) dialogoEstatisticas.showModal();
 }
 $('#estatisticas-fechar').onclick = () => dialogoEstatisticas.close();
+
+// ---------- Wallpapers ----------
+// Imagens das pastas de wallpapers, com um botão que troca o wallpaper do Windows.
+
+const dialogoWallpapers = $('#wallpapers');
+const dialogoVerWallpaper = $('#wallpaper-ver');
+let wallpapers = [];
+let wallpapersNaTela = [];
+let indiceWallpaper = -1;
+
+const urlWallpaper = (caminho) => '/wallpaper?c=' + encodeURIComponent(caminho);
+// Com o conteúdo adulto escondido, somem os wallpapers de pastas "hentai", "nsfw", etc.
+const wallpapersVisiveis = () => wallpapers.filter((w) => mostrandoHentai() || !PASTA_ADULTA.test(w.caminho));
+const chaveDoCaminho = (c) => c.toLowerCase();
+const ehWallpaperAtual = (c) => Boolean(config?.wallpaperAtual) && chaveDoCaminho(config.wallpaperAtual) === chaveDoCaminho(c);
+
+async function carregarWallpapers() {
+  $('#wallpapers-grade').replaceChildren(criar('p', 'detalhe', 'Carregando wallpapers...'));
+  try {
+    const [cfg, lista] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/wallpapers')]);
+    aplicarConfig(cfg);
+    wallpapers = lista;
+  } catch (err) {
+    wallpapers = [];
+    notificar('Não foi possível carregar os wallpapers: ' + err.message);
+  }
+  renderizarWallpapers();
+}
+
+function renderizarWallpapers() {
+  const pastas = config?.pastasWallpapers ?? [];
+  const visiveis = wallpapersVisiveis();
+  const termo = normalizar($('#wallpapers-busca').value.trim());
+  wallpapersNaTela = visiveis.filter((w) => !termo || normalizar(caminhoCurtoWallpaper(w.caminho)).includes(termo));
+  $('#wallpapers-info').textContent = pastas.length
+    ? `${visiveis.length} ${visiveis.length === 1 ? 'imagem' : 'imagens'} em ${pastas.length} ${pastas.length === 1 ? 'pasta' : 'pastas'}`
+      + ' · clique numa imagem para ver grande'
+    : 'Escolha uma pasta com seus wallpapers para começar.';
+
+  const grade = $('#wallpapers-grade');
+  if (!wallpapersNaTela.length) {
+    const vazioWp = criar('div', 'vazio');
+    vazioWp.append(criar('p', '', !pastas.length ? 'Nenhuma pasta de wallpapers escolhida.'
+      : visiveis.length ? 'Nenhum wallpaper com esse nome.' : 'Nenhuma imagem encontrada nas pastas escolhidas.'));
+    if (!visiveis.length) {
+      const botao = criar('button', 'btn primario', '⚙ Escolher pasta de wallpapers');
+      botao.onclick = abrirConfigWallpapers;
+      vazioWp.append(botao);
+    }
+    grade.replaceChildren(vazioWp);
+    return;
+  }
+  grade.replaceChildren(...wallpapersNaTela.slice(0, 600).map((w, i) => {
+    const cartao = criar('article', 'wallpaper-cartao');
+    if (ehWallpaperAtual(w.caminho)) cartao.classList.add('atual');
+    const ver = criar('button', 'wallpaper-miniatura');
+    ver.setAttribute('aria-label', 'Ver ' + w.nome);
+    const img = criar('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.src = urlWallpaper(w.caminho);
+    ver.append(img);
+    if (ehWallpaperAtual(w.caminho)) ver.append(criar('span', 'wallpaper-selo', '✓ Em uso'));
+    ver.onclick = () => verWallpaper(i);
+    const rodape = criar('div', 'wallpaper-rodape');
+    const nome = criar('span', 'nome-video', w.nome);
+    nome.title = w.caminho;
+    const definir = criar('button', 'btn pequeno', '🖥️ Definir');
+    definir.title = 'Definir como wallpaper do PC';
+    definir.setAttribute('aria-label', 'Definir ' + w.nome + ' como wallpaper do PC');
+    definir.onclick = () => definirWallpaper(w, definir);
+    rodape.append(nome, definir);
+    cartao.append(ver, rodape);
+    return cartao;
+  }));
+  if (wallpapersNaTela.length > 600) {
+    grade.append(criar('p', 'detalhe', `Mostrando 600 de ${wallpapersNaTela.length}. Use a busca para achar os outros.`));
+  }
+}
+
+function caminhoCurtoWallpaper(caminho) {
+  const raiz = caminhosWallpapers().map((p) => p.replace(/[\\/]+$/, ''))
+    .filter((p) => caminho.toLowerCase().startsWith(p.toLowerCase()))
+    .sort((a, b) => b.length - a.length)[0];
+  return raiz ? (nomeArquivo(raiz) || raiz) + caminho.slice(raiz.length) : caminho;
+}
+
+async function definirWallpaper(w, botao = null) {
+  if (botao) botao.disabled = true;
+  try {
+    const resposta = await api('POST', '/api/definir-wallpaper', { caminho: w.caminho });
+    if (config) config.wallpaperAtual = resposta.wallpaperAtual;
+    notificar(`Pronto! “${w.nome}” agora é o wallpaper do seu PC.`);
+    if (dialogoWallpapers.open) renderizarWallpapers();
+    if (dialogoVerWallpaper.open) atualizarVisualizador();
+  } catch (err) {
+    notificar(err.message);
+  } finally {
+    if (botao?.isConnected) botao.disabled = false;
+  }
+}
+
+function verWallpaper(indice) {
+  indiceWallpaper = indice;
+  atualizarVisualizador();
+  if (!dialogoVerWallpaper.open) dialogoVerWallpaper.showModal();
+}
+
+function atualizarVisualizador() {
+  const w = wallpapersNaTela[indiceWallpaper];
+  if (!w) { dialogoVerWallpaper.close(); return; }
+  $('#wallpaper-ver-titulo').textContent = w.nome;
+  const img = $('#wallpaper-imagem');
+  if (img.dataset.caminho !== w.caminho) {
+    img.dataset.caminho = w.caminho;
+    img.removeAttribute('src');
+    $('#wallpaper-detalhes').textContent = formatarTamanho(w.tamanho);
+    img.onload = () => {
+      $('#wallpaper-detalhes').textContent = `${img.naturalWidth} × ${img.naturalHeight} · ${formatarTamanho(w.tamanho)}`;
+    };
+    img.src = urlWallpaper(w.caminho);
+  }
+  const atual = ehWallpaperAtual(w.caminho);
+  const definir = $('#wallpaper-definir');
+  definir.textContent = atual ? '✓ Este já é o seu wallpaper' : '🖥️ Definir como wallpaper do PC';
+  definir.disabled = atual;
+  definir.onclick = () => definirWallpaper(w, definir);
+  $('#wallpaper-anterior').disabled = indiceWallpaper <= 0;
+  $('#wallpaper-proximo').disabled = indiceWallpaper >= wallpapersNaTela.length - 1;
+}
+
+async function abrirWallpapers() {
+  $('#wallpapers-busca').value = '';
+  if (!dialogoWallpapers.open) dialogoWallpapers.showModal();
+  await carregarWallpapers();
+}
+
+function abrirConfigWallpapers() {
+  abrirConfig().then(() => $('#form-config-wallpaper').pasta.focus());
+}
+
+$('#btn-wallpapers').onclick = abrirWallpapers;
+$('#wallpapers-fechar').onclick = () => dialogoWallpapers.close();
+$('#wallpapers-pastas').onclick = abrirConfigWallpapers;
+$('#wallpapers-busca').addEventListener('input', aposDigitar(renderizarWallpapers));
+$('#wallpaper-ver-fechar').onclick = () => dialogoVerWallpaper.close();
+$('#wallpaper-anterior').onclick = () => verWallpaper(indiceWallpaper - 1);
+$('#wallpaper-proximo').onclick = () => verWallpaper(indiceWallpaper + 1);
+dialogoVerWallpaper.addEventListener('keydown', (evento) => {
+  if (evento.key === 'ArrowLeft' && indiceWallpaper > 0) verWallpaper(indiceWallpaper - 1);
+  if (evento.key === 'ArrowRight' && indiceWallpaper < wallpapersNaTela.length - 1) verWallpaper(indiceWallpaper + 1);
+});
 
 // ---------- Ajuda de atalhos ----------
 

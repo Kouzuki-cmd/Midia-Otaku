@@ -391,3 +391,29 @@ kbd {
 #player.cinema .player-escolha { height: 100%; border-radius: 0; }
 #player.cinema.ocioso { cursor: none; }
 #player.cinema.ocioso .player-topo, #player.cinema.ocioso .player-controles, #player.cinema.ocioso .pular-abertura { opacity: 0; pointer-events: none; }
+/* NSFW */
+[data-tipo="nsfw"] .capa { background: radial-gradient(ellipse at 30% 20%, #9a3a2a, #2b1512 75%); }
+.destaque-cartao[data-tipo="nsfw"] { background: radial-gradient(ellipse at 15% 20%, #9a3a2a88, transparent 60%), var(--cartao); }
+.etiqueta.tipo-nsfw { background: #5e2418; color: #ffe0d6; }
+
+/* Wallpapers */
+.wallpapers-grade {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px;
+  max-height: 66vh; overflow: auto; padding: 2px;
+}
+.wallpaper-cartao { display: flex; flex-direction: column; border: 1px solid var(--borda); border-radius: 12px; overflow: hidden; background: var(--cartao); }
+.wallpaper-cartao.atual { border-color: var(--destaque); box-shadow: 0 0 0 1px var(--destaque); }
+.wallpaper-miniatura { position: relative; display: block; padding: 0; border: 0; aspect-ratio: 16/10; background: var(--campo); cursor: zoom-in; overflow: hidden; }
+.wallpaper-miniatura img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s ease; }
+.wallpaper-miniatura:hover img { transform: scale(1.04); }
+.wallpaper-miniatura:focus-visible { outline-offset: -4px; }
+.wallpaper-selo { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 999px; background: #16111ee8; color: #fff; font-size: .75rem; font-weight: 700; }
+.wallpaper-rodape { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.wallpaper-rodape .nome-video { font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#wallpaper-ver { width: min(1400px, 98vw); }
+.wallpaper-palco { position: relative; display: grid; place-items: center; background: #000; border-radius: 10px; min-height: 50vh; }
+.wallpaper-palco img { max-width: 100%; max-height: 72vh; display: block; }
+.wallpaper-seta { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; font-size: 1.6rem; line-height: 1; width: 44px; background: #16111ec0; color: #fff; }
+#wallpaper-anterior { left: 10px; }
+#wallpaper-proximo { right: 10px; }
+.wallpaper-acoes { justify-content: space-between; margin-top: 12px; }

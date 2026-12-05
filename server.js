@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { pipeline } = require('node:stream');
+const { execFile } = require('node:child_process');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -16,12 +17,13 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'midias.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const PASTA_VIDEOS_PADRAO = process.env.VIDEOS_DIR || path.join(os.homedir(), 'Videos');
+const PASTA_IMAGENS = path.join(os.homedir(), 'Pictures');
 
 const PLAYLISTS_FILE = path.join(DATA_DIR, 'playlists.json');
 const HISTORICO_FILE = path.join(DATA_DIR, 'historico.json');
 const MINIATURAS_DIR = path.join(DATA_DIR, 'miniaturas');
 
-const TIPOS = ['filme', 'serie', 'anime', 'hentai'];
+const TIPOS = ['filme', 'serie', 'anime', 'hentai', 'nsfw'];
 const STATUS = ['quero_ver', 'assistindo', 'concluido', 'abandonado'];
 
 // Formatos que os navegadores costumam conseguir tocar (MKV depende do codec do arquivo).
@@ -34,6 +36,14 @@ const MIME_VIDEO = {
   '.mkv': 'video/webm',
 };
 const MAX_VIDEOS = 10000;
+// Wallpapers: só imagens comuns (o Windows não aceita wallpaper animado sem programas extras).
+const MIME_IMAGEM = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.bmp': 'image/bmp',
+  '.webp': 'image/webp',
+};
 
 // ---------- Persistência ----------
 
@@ -101,6 +111,7 @@ function carregarConfig() {
     ...config,
     pastas: Array.isArray(config.pastas) ? config.pastas : (pastaExiste(PASTA_VIDEOS_PADRAO) ? [PASTA_VIDEOS_PADRAO] : []),
     mostrarHentai: config.mostrarHentai !== false,
+    pastasWallpapers: Array.isArray(config.pastasWallpapers) ? config.pastasWallpapers : [],
   };
 }
 
@@ -161,7 +172,7 @@ const ehVideo = (nome) => Boolean(MIME_VIDEO[path.extname(nome).toLowerCase()]);
 
 // Percorre uma pasta e as subpastas, chamando aoAchar(pasta, entrada) para cada vídeo.
 // É assíncrono para o app não travar enquanto procura em discos grandes.
-async function percorrer(raiz, aoAchar, { limiteMs = Infinity, parar = () => false } = {}) {
+async function percorrer(raiz, aoAchar, { limiteMs = Infinity, parar = () => false, filtro = ehVideo } = {}) {
   const prazo = Date.now() + limiteMs;
   const pilha = [raiz];
   let completo = true;
@@ -172,7 +183,7 @@ async function percorrer(raiz, aoAchar, { limiteMs = Infinity, parar = () => fal
     try { entradas = await fs.promises.readdir(pasta, { withFileTypes: true }); } catch { continue; }
     for (const e of entradas) {
       if (e.isDirectory()) { if (!ignorarPasta(e.name)) pilha.push(path.join(pasta, e.name)); }
-      else if (e.isFile() && ehVideo(e.name)) await aoAchar(pasta, e);
+      else if (e.isFile() && filtro(e.name)) await aoAchar(pasta, e);
     }
   }
   return completo;
@@ -440,6 +451,9 @@ function configParaApp(config) {
     pastas: config.pastas.map((caminho) => ({ caminho, existe: pastaExiste(caminho) })),
     mostrarHentai: config.mostrarHentai,
     pastaVideosAntiga: config.pastaVideosAntiga ?? null,
+    pastasWallpapers: config.pastasWallpapers.map((caminho) => ({ caminho, existe: pastaExiste(caminho) })),
+    wallpaperAtual: config.wallpaperAtual ?? null,
+    pastaImagens: pastaExiste(PASTA_IMAGENS) ? PASTA_IMAGENS : null,
   };
 }
 
@@ -471,6 +485,9 @@ async function tratarConfig(req, res) {
     const corpo = await lerCorpo(req);
     const config = carregarConfig();
     if (corpo.pastas !== undefined) config.pastas = validarPastas(corpo.pastas, config.pastas);
+    if (corpo.pastasWallpapers !== undefined) {
+      config.pastasWallpapers = validarPastas(corpo.pastasWallpapers, config.pastasWallpapers);
+    }
     if (corpo.mostrarHentai !== undefined) {
       if (typeof corpo.mostrarHentai !== 'boolean') throw new Error('Valor inválido para "mostrar hentai".');
       config.mostrarHentai = corpo.mostrarHentai;
@@ -591,6 +608,88 @@ async function tratarPlaylists(req, res, id) {
   return responderJson(res, 405, { erro: 'Método não permitido.' });
 }
 
+// ---------- Wallpapers ----------
+
+const ehImagem = (nome) => Boolean(MIME_IMAGEM[path.extname(nome).toLowerCase()]);
+
+async function listarWallpapers(pastas) {
+  const vistos = new Map();
+  for (const raiz of pastas) {
+    if (!pastaExiste(raiz)) continue;
+    await percorrer(raiz, async (pasta, e) => {
+      const caminho = path.join(pasta, e.name);
+      if (!vistos.has(caminho)) vistos.set(caminho, { caminho, nome: e.name, pasta, tamanho: await tamanhoDe(caminho) });
+    }, { filtro: ehImagem, parar: () => vistos.size >= MAX_VIDEOS });
+  }
+  return [...vistos.values()].sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+}
+
+function imagemDeWallpaper(pedido) {
+  if (typeof pedido !== 'string' || pedido.length > 1000 || !path.isAbsolute(pedido) || !ehImagem(pedido)) return null;
+  if (!dentroDasPastas(pedido, carregarConfig().pastasWallpapers)) return null;
+  try { return fs.statSync(pedido).isFile() ? path.resolve(pedido) : null; } catch { return null; }
+}
+
+function servirWallpaper(req, res, url) {
+  const arquivo = imagemDeWallpaper(url.searchParams.get('c') || '');
+  if (!arquivo) { res.writeHead(404); return res.end('Imagem não encontrada'); }
+  res.writeHead(200, { 'Content-Type': MIME_IMAGEM[path.extname(arquivo).toLowerCase()], 'Cache-Control': 'max-age=3600' });
+  if (req.method === 'HEAD') return res.end();
+  enviarArquivo(arquivo, res);
+}
+
+// Script do PowerShell que troca o wallpaper do Windows. WebP é convertido para JPG antes,
+// porque o Windows não aceita WebP como wallpaper. O caminho vai por variável de ambiente
+// (nunca dentro do comando), então nomes de arquivo estranhos não causam problema.
+const SCRIPT_WALLPAPER = `
+$ErrorActionPreference = 'Stop'
+$arquivo = $env:MO_WALLPAPER
+if ([IO.Path]::GetExtension($arquivo).ToLower() -eq '.webp') {
+  Add-Type -AssemblyName PresentationCore, WindowsBase
+  $entrada = [IO.File]::OpenRead($arquivo)
+  try { $quadro = [Windows.Media.Imaging.BitmapDecoder]::Create($entrada, 'None', 'OnLoad').Frames[0] } finally { $entrada.Close() }
+  $codificador = New-Object Windows.Media.Imaging.JpegBitmapEncoder
+  $codificador.QualityLevel = 95
+  $codificador.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($quadro))
+  $saida = [IO.File]::Create($env:MO_CONVERTIDO)
+  try { $codificador.Save($saida) } finally { $saida.Close() }
+  $arquivo = $env:MO_CONVERTIDO
+}
+Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class MoWallpaper { [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SystemParametersInfo(int acao, int param, string valor, int flags); }'
+# 20 = trocar o wallpaper; 3 = salvar a escolha e avisar o Windows
+if (-not [MoWallpaper]::SystemParametersInfo(20, 0, $arquivo, 3)) { throw 'O Windows recusou a imagem.' }
+`;
+
+function aplicarWallpaper(arquivo) {
+  // Nos testes, WALLPAPER_SIMULAR só anota a imagem escolhida em vez de trocar o wallpaper de verdade.
+  if (process.env.WALLPAPER_SIMULAR) {
+    fs.writeFileSync(process.env.WALLPAPER_SIMULAR, arquivo);
+    return Promise.resolve();
+  }
+  if (process.platform !== 'win32') return Promise.reject(new Error('Definir wallpaper só funciona no Windows.'));
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT_WALLPAPER], {
+      env: { ...process.env, MO_WALLPAPER: arquivo, MO_CONVERTIDO: path.join(DATA_DIR, 'wallpaper-atual.jpg') },
+      windowsHide: true,
+      timeout: 30 * 1000,
+    }, (err, _saida, erro) => {
+      if (err) reject(new Error('Não foi possível trocar o wallpaper. ' + String(erro || err.message).trim().split('\n')[0].slice(0, 200)));
+      else resolve();
+    });
+  });
+}
+
+async function definirWallpaper(req, res) {
+  const corpo = await lerCorpo(req);
+  const arquivo = imagemDeWallpaper(corpo.caminho);
+  if (!arquivo) throw new Error('Imagem não encontrada nas pastas de wallpapers.');
+  await aplicarWallpaper(arquivo);
+  const config = carregarConfig();
+  config.wallpaperAtual = arquivo;
+  gravarJson(CONFIG_FILE, config);
+  return responderJson(res, 200, { wallpaperAtual: arquivo });
+}
+
 async function tratarApi(req, res, url) {
   const partes = url.pathname.split('/').filter(Boolean); // ['api','midias',id?]
 
@@ -611,6 +710,11 @@ async function tratarApi(req, res, url) {
     if (partes[1] === 'playlists' && partes.length <= 3) return await tratarPlaylists(req, res, partes[2]);
 
     if (partes[1] === 'historico' && partes.length === 2) return await tratarHistorico(req, res);
+
+    if (partes[1] === 'wallpapers' && partes.length === 2 && req.method === 'GET') {
+      return responderJson(res, 200, await listarWallpapers(carregarConfig().pastasWallpapers));
+    }
+    if (partes[1] === 'definir-wallpaper' && partes.length === 2 && req.method === 'POST') return await definirWallpaper(req, res);
 
     if (partes[1] === 'miniaturas' && partes.length === 2 && req.method === 'POST') return await guardarMiniatura(req, res);
 
@@ -700,6 +804,8 @@ const servidor = http.createServer((req, res) => {
     tratarApi(req, res, url).catch((err) => responderJson(res, 500, { erro: err.message }));
   } else if (url.pathname === '/video' && (req.method === 'GET' || req.method === 'HEAD')) {
     servirVideo(req, res, url);
+  } else if (url.pathname === '/wallpaper' && (req.method === 'GET' || req.method === 'HEAD')) {
+    servirWallpaper(req, res, url);
   } else if (url.pathname === '/miniatura' && req.method === 'GET') {
     servirMiniatura(req, res, url);
   } else if (req.method === 'GET') {

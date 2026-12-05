@@ -1,11 +1,11 @@
 # 🎬 Mídia Otaku
 
-App simples para organizar os **filmes, séries e animes** que você quer ver, está vendo ou já viu.
+App simples para organizar os **filmes, séries, animes e conteúdo adulto** que você quer ver, está vendo ou já viu, e os seus **wallpapers**.
 
 ## Funcionalidades
 
 - Adicionar, editar e remover itens
-- Tipo: filme, série ou anime
+- Tipo: filme, série, anime, hentai ou NSFW, cada um com seus gêneros sugeridos
 - Status: quero ver, assistindo, concluído ou abandonado
 - Nota de 1 a 100
 - Episódio atual e total de episódios (séries e animes), com barra de progresso e botão **+1 ep**
@@ -42,11 +42,17 @@ mas depende do codec do arquivo. AVI e WMV não são suportados pelos navegadore
 Os vídeos **não são copiados nem movidos**: o app só lê os arquivos onde eles já estão.
 Remover um item do app não apaga nenhum vídeo.
 
-## Esconder o hentai
+## Wallpapers
 
-Em **⚙ Configurações**, desmarque **Mostrar hentai no app**: somem da Biblioteca, da Galeria e das
-playlists os itens do tipo Hentai, os vídeos ligados a eles e os vídeos em pastas com "hentai" no nome.
-Marque de novo para ver tudo. Nada é apagado.
+Em **⚙ Configurações** → **Pastas de wallpapers**, escolha a pasta com suas imagens (JPG, PNG, BMP ou WebP).
+Na aba **🖼️ Wallpapers**, clique numa imagem para ver em tamanho grande e em **🖥️ Definir** para
+transformá-la no wallpaper do Windows na hora. Wallpapers animados não são suportados.
+
+## Esconder o conteúdo adulto
+
+Em **⚙ Configurações**, desmarque **Mostrar conteúdo adulto no app**: somem de todo o app os itens do tipo
+Hentai e NSFW, os vídeos ligados a eles e os vídeos e wallpapers em pastas com "hentai", "nsfw", "porn" ou
+"+18" no nome. Marque de novo para ver tudo. Nada é apagado.
 
 ## Como baixar e instalar (Windows)
 

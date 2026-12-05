@@ -13,6 +13,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'midias-teste-'));
 const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), 'videos-teste-'));
 const outraPasta = fs.mkdtempSync(path.join(os.tmpdir(), 'outra-teste-'));
 const procuraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'procura-teste-'));
+const wallDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallpapers-teste-'));
+const wallSimulado = path.join(wallDir, '..', path.basename(wallDir) + '-escolhido.txt');
 let servidor;
 
 async function req(metodo, url, corpo) {
@@ -65,7 +67,7 @@ before(async () => {
   servidor = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: {
       ...process.env, PORT: String(PORT), DATA_DIR: dataDir, VIDEOS_DIR: videosDir,
-      PROCURAR_EM: procuraDir, MIN_BYTES_VIDEO: '2',
+      PROCURAR_EM: procuraDir, MIN_BYTES_VIDEO: '2', WALLPAPER_SIMULAR: wallSimulado,
     },
   });
   await new Promise((resolve) => servidor.stdout.once('data', resolve));
@@ -73,7 +75,7 @@ before(async () => {
 
 after(() => {
   servidor.kill();
-  for (const d of [dataDir, videosDir, outraPasta, procuraDir]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [dataDir, videosDir, outraPasta, procuraDir, wallDir, wallSimulado]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 const emVideos = (...partes) => path.join(videosDir, ...partes);
@@ -452,4 +454,50 @@ test('recusa pedidos de sites de fora (proteção contra sites maliciosos)', asy
     JSON.stringify({ data: '2026-12-06', chave: 'x', segundos: 5 })), 200);
   const r = await req('GET', BASE);
   assert.ok(!r.corpo.some((m) => m.titulo === 'Invasor'));
+});
+
+test('tipo NSFW com gêneros', async () => {
+  const r = await req('POST', BASE, { titulo: 'Item adulto', tipo: 'nsfw', status: 'quero_ver', generos: ['Casal'], arquivos: [] });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(r.corpo.tipo, 'nsfw');
+  assert.deepStrictEqual(r.corpo.generos, ['Casal']);
+  await req('DELETE', `${BASE}/${r.corpo.id}`);
+});
+
+test('wallpapers: pastas, lista, imagem e definir (simulado)', async () => {
+  fs.mkdirSync(path.join(wallDir, 'Paisagens'));
+  fs.writeFileSync(path.join(wallDir, 'Paisagens', 'montanha.jpg'), Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]));
+  fs.writeFileSync(path.join(wallDir, 'cidade.webp'), 'webp');
+  fs.writeFileSync(path.join(wallDir, 'clipe.mp4'), 'video'); // não é imagem: fica de fora
+  fs.writeFileSync(path.join(wallDir, 'notas.txt'), 'x');
+
+  let r = await req('PUT', `${RAIZ}/api/config`, { pastasWallpapers: [wallDir] });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.corpo.pastasWallpapers, [{ caminho: wallDir, existe: true }]);
+  assert.strictEqual(r.corpo.wallpaperAtual, null);
+  // salvar as pastas de wallpaper não mexe nas pastas de vídeo
+  assert.deepStrictEqual(r.corpo.pastas.map((p) => p.caminho), [outraPasta]);
+
+  r = await req('GET', `${RAIZ}/api/wallpapers`);
+  assert.deepStrictEqual(r.corpo.map((w) => w.nome).sort(), ['cidade.webp', 'montanha.jpg']);
+
+  const montanha = path.join(wallDir, 'Paisagens', 'montanha.jpg');
+  const img = await fetch(`${RAIZ}/wallpaper?c=${encodeURIComponent(montanha)}`);
+  assert.strictEqual(img.status, 200);
+  assert.strictEqual(img.headers.get('content-type'), 'image/jpeg');
+  // fora das pastas de wallpaper, ou arquivo que não é imagem: não entrega
+  assert.strictEqual((await fetch(`${RAIZ}/wallpaper?c=${encodeURIComponent(path.join(wallDir, 'clipe.mp4'))}`)).status, 404);
+  assert.strictEqual((await fetch(`${RAIZ}/wallpaper?c=${encodeURIComponent(path.join(outraPasta, 'outro.mp4'))}`)).status, 404);
+
+  r = await req('POST', `${RAIZ}/api/definir-wallpaper`, { caminho: montanha });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(fs.readFileSync(wallSimulado, 'utf8'), montanha);
+  r = await req('GET', `${RAIZ}/api/config`);
+  assert.strictEqual(r.corpo.wallpaperAtual, montanha);
+
+  for (const ruim of [path.join(wallDir, 'clipe.mp4'), path.join(outraPasta, 'outro.mp4'), 'relativo.jpg', path.join(wallDir, 'nao-existe.jpg')]) {
+    r = await req('POST', `${RAIZ}/api/definir-wallpaper`, { caminho: ruim });
+    assert.strictEqual(r.status, 400, ruim);
+  }
+  assert.strictEqual(fs.readFileSync(wallSimulado, 'utf8'), montanha);
 });
