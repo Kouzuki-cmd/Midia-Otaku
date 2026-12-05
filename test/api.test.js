@@ -147,6 +147,31 @@ test('não deixa acessar arquivos fora da pasta de vídeos', async () => {
   }
 });
 
+test('aberto pelo atalho, desliga sozinho quando ninguém usa', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'midias-auto-'));
+  const filho = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT: '3998', DATA_DIR: dir, AUTO_DESLIGAR: '1', MINUTOS_SEM_USO: '0.03' }, // ~2 s
+  });
+  try {
+    await new Promise((resolve) => filho.stdout.once('data', resolve));
+    // enquanto recebe "ping", continua ligado
+    for (let i = 0; i < 4; i++) {
+      await new Promise((s) => setTimeout(s, 700));
+      const r = await fetch('http://127.0.0.1:3998/api/ping');
+      assert.strictEqual(r.status, 204);
+    }
+    // sem ping, desliga
+    const codigo = await new Promise((resolve, reject) => {
+      filho.once('exit', resolve);
+      setTimeout(() => reject(new Error('não desligou')), 6000);
+    });
+    assert.strictEqual(codigo, 0);
+  } finally {
+    filho.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('configuração da pasta de vídeos', async () => {
   let r = await req('GET', `${RAIZ}/api/config`);
   assert.strictEqual(r.corpo.pastaVideos, videosDir);

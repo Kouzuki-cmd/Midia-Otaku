@@ -212,6 +212,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 
 function servirArquivo(req, res) {
@@ -298,9 +299,28 @@ async function tratarApi(req, res, url) {
   }
 }
 
+// Quando aberto pelo atalho (abrir-app.ps1), o servidor roda escondido. Para não ficar ligado
+// para sempre, ele desliga sozinho se nenhuma janela do app der sinal de vida por alguns minutos.
+// A página manda um "ping" a cada 30 segundos enquanto está aberta.
+const AUTO_DESLIGAR = process.env.AUTO_DESLIGAR === '1';
+const MINUTOS_SEM_USO = Number(process.env.MINUTOS_SEM_USO) || 5;
+let ultimoContato = Date.now();
+if (AUTO_DESLIGAR) {
+  const limite = MINUTOS_SEM_USO * 60 * 1000;
+  setInterval(() => {
+    if (Date.now() - ultimoContato > limite) {
+      console.log('Nenhuma janela do app aberta. Desligando.');
+      process.exit(0);
+    }
+  }, Math.min(15 * 1000, limite / 3)).unref();
+}
+
 const servidor = http.createServer((req, res) => {
+  ultimoContato = Date.now();
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname.startsWith('/api/')) {
+  if (url.pathname === '/api/ping') {
+    res.writeHead(204); res.end();
+  } else if (url.pathname.startsWith('/api/')) {
     tratarApi(req, res, url).catch((err) => responderJson(res, 500, { erro: err.message }));
   } else if (url.pathname === '/video' && (req.method === 'GET' || req.method === 'HEAD')) {
     servirVideo(req, res, url);

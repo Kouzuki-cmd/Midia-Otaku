@@ -40,7 +40,19 @@ Não precisa instalar mais nada: o app não usa bibliotecas externas, então **n
 
 ## Como rodar
 
-### Jeito mais fácil
+### Como um aplicativo (recomendado)
+
+Use o atalho **Mídia Perigosa** na Área de Trabalho. O app abre numa janela própria
+(sem barra de endereço e sem a janela preta), com ícone na barra de tarefas.
+Quando você fecha a janela, o app se desliga sozinho depois de alguns minutos.
+
+Para criar o atalho (se ele ainda não existir), clique com o botão direito em `criar-atalho.ps1`
+e escolha **Executar com o PowerShell**. Depois, dá para fixar o app na barra de tarefas:
+abra o app, clique com o botão direito no ícone dele na barra de tarefas → **Fixar na barra de tarefas**.
+
+> Por baixo, o atalho usa o Microsoft Edge (que já vem no Windows) no modo "aplicativo".
+
+### Com a janela do servidor visível
 
 Dê **dois cliques em `iniciar.bat`** na pasta do app. Uma janela preta vai abrir (é o servidor) e o navegador abre sozinho em <http://localhost:3000>.
 Deixe a janela preta aberta enquanto usa o app; para fechar o app, feche essa janela.
@@ -82,7 +94,9 @@ npm test
 
 | Arquivo | O que faz |
 | --- | --- |
-| `iniciar.bat` | Atalho de dois cliques: liga o servidor e abre o navegador |
+| `abrir-app.ps1` | Usado pelo atalho: liga o servidor escondido e abre o app numa janela própria |
+| `criar-atalho.ps1` | Cria o atalho na Área de Trabalho e no Menu Iniciar |
+| `iniciar.bat` | Alternativa: liga o servidor numa janela visível e abre o navegador |
 | `server.js` | Servidor Node que entrega a página, oferece a API `/api/midias` (listar, criar, editar, remover), lista os vídeos da pasta (`/api/videos`) e transmite os vídeos (`/video`) |
 | `public/index.html` | Estrutura da página |
 | `public/style.css` | Visual (tema escuro) |

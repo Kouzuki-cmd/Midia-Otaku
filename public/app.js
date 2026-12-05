@@ -538,3 +538,6 @@ filtroStatus.addEventListener('change', renderizar);
 
 recarregar();
 carregarVideos();
+
+// Avisa o servidor que o app continua aberto (ele desliga sozinho quando aberto pelo atalho).
+setInterval(() => { fetch('/api/ping').catch(() => {}); }, 30 * 1000);
