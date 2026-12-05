@@ -15,6 +15,7 @@
     <nav aria-label="Navegação principal">
       <a class="nav-link" href="#biblioteca" aria-current="page"><span aria-hidden="true">▦</span> Biblioteca</a>
       <button id="btn-galeria" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">▤</span> Galeria de vídeos</button>
+      <button id="btn-playlists" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">≡</span> Playlists</button>
       <button id="btn-config" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> Configurações</button>
     </nav>
     <button id="tema" class="nav-link tema">☀ Tema claro</button>
@@ -44,6 +45,7 @@
           <option value="filme">Filmes</option>
           <option value="serie">Séries</option>
           <option value="anime">Animes</option>
+          <option value="hentai">Hentai</option>
         </select>
         <select id="filtro-status" aria-label="Filtrar por status">
           <option value="">Todos os status</option>
@@ -51,6 +53,9 @@
           <option value="assistindo">Assistindo</option>
           <option value="concluido">Concluído</option>
           <option value="abandonado">Abandonado</option>
+        </select>
+        <select id="filtro-genero" aria-label="Filtrar por gênero">
+          <option value="">Todos os gêneros</option>
         </select>
         <select id="ordenacao" aria-label="Ordenar coleção">
           <option value="recente">Mais recentes</option>
@@ -87,6 +92,7 @@
             <option value="filme">Filme</option>
             <option value="serie">Série</option>
             <option value="anime">Anime</option>
+            <option value="hentai">Hentai</option>
           </select>
         </label>
         <label>Status
@@ -112,6 +118,15 @@
       <label>URL da capa
         <input name="capaUrl" type="url" placeholder="https://...">
       </label>
+
+      <fieldset class="generos">
+        <legend>Gêneros <span id="generos-contagem" class="detalhe"></span></legend>
+        <div id="generos-lista" class="chips"></div>
+        <div class="linha-arquivos">
+          <input id="genero-novo" aria-label="Outro gênero" placeholder="Outro gênero (digite e aperte Enter)" maxlength="40">
+          <button type="button" id="genero-adicionar" class="btn pequeno">Adicionar</button>
+        </div>
+      </fieldset>
 
       <fieldset class="arquivos">
         <legend>Vídeos do PC <span id="arquivos-contagem" class="detalhe"></span></legend>
@@ -172,6 +187,54 @@
     <div id="galeria-lista" class="galeria-lista"></div>
   </dialog>
 
+  <!-- Playlists -->
+  <dialog id="playlists" aria-labelledby="playlists-titulo" class="dialogo-grande">
+    <div class="player-topo">
+      <h2 id="playlists-titulo">Playlists</h2>
+      <button type="button" id="playlists-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <div class="playlists-corpo">
+      <div class="playlists-lateral">
+        <button type="button" id="playlist-nova" class="btn primario">＋ Nova playlist</button>
+        <ul id="playlists-lista" class="playlists-lista"></ul>
+      </div>
+      <div id="playlist-detalhe" class="playlist-detalhe">
+        <p id="playlist-vazia" class="vazio">Crie uma playlist ou escolha uma na lista.</p>
+        <div id="playlist-editor" hidden>
+          <div class="linha">
+            <input id="playlist-nome" aria-label="Nome da playlist" maxlength="100">
+            <button type="button" id="playlist-tocar" class="btn primario">▶ Tocar</button>
+            <button type="button" id="playlist-excluir" class="btn perigo">Excluir</button>
+          </div>
+          <p id="playlist-resumo" class="detalhe"></p>
+          <ol id="playlist-videos" class="playlist-videos"></ol>
+          <h3 class="subtitulo">Adicionar vídeos</h3>
+          <input id="playlist-busca" type="search" class="largura-total" aria-label="Buscar vídeos para adicionar" placeholder="Buscar vídeos da pasta...">
+          <ul id="playlist-disponiveis" class="playlist-disponiveis"></ul>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Escolher playlist para adicionar vídeos (usado na galeria) -->
+  <dialog id="add-playlist" aria-labelledby="add-playlist-titulo">
+    <form id="form-add-playlist" method="dialog">
+      <h2 id="add-playlist-titulo">Adicionar à playlist</h2>
+      <p id="add-playlist-texto" class="detalhe"></p>
+      <label>Playlist
+        <select name="playlist"></select>
+      </label>
+      <label id="add-playlist-nome-rotulo">Nome da nova playlist
+        <input name="nome" maxlength="100" placeholder="Ex.: Favoritos">
+      </label>
+      <p id="erro-add-playlist" role="alert" class="erro" hidden></p>
+      <div class="acoes">
+        <button type="button" id="add-playlist-cancelar" class="btn">Cancelar</button>
+        <button type="submit" class="btn primario">Adicionar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Configuração da pasta de vídeos -->
   <dialog id="config" aria-labelledby="config-titulo">
     <form id="form-config" method="dialog">
@@ -195,7 +258,7 @@
     <form method="dialog">
       <h2 id="titulo-confirmacao">Remover mídia</h2>
       <p id="texto-confirmacao"></p>
-      <p class="detalhe">O item sai da biblioteca. Seus vídeos continuam na pasta do PC.</p>
+      <p id="detalhe-confirmacao" class="detalhe">O item sai da biblioteca. Seus vídeos continuam na pasta do PC.</p>
       <div class="acoes">
         <button class="btn" value="cancelar" autofocus>Cancelar</button>
         <button class="btn perigo" value="remover">Remover</button>

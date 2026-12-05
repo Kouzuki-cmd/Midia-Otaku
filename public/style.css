@@ -87,6 +87,42 @@ input, select, .btn {
 }
 [data-tipo="serie"] .capa { background: radial-gradient(ellipse at 30% 20%, #385b7d, #222039 75%); }
 [data-tipo="anime"] .capa { background: radial-gradient(ellipse at 30% 20%, #6b447f, #2a1837 75%); }
+[data-tipo="hentai"] .capa { background: radial-gradient(ellipse at 30% 20%, #8a2f52, #2b1220 75%); }
+.etiqueta.genero { background: transparent; border: 1px solid var(--borda); color: var(--suave); }
+.etiqueta.tipo-hentai { background: #5c1f38; color: #ffd9e7; }
+
+/* Gêneros no formulário */
+.generos { border: 1px solid var(--borda); border-radius: 10px; margin: 0 0 12px; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+form label.chip {
+  flex: 0 0 auto; flex-direction: row; align-items: center; gap: 0; margin: 0;
+  padding: 5px 10px; border: 1px solid var(--borda); border-radius: 999px;
+  background: var(--campo); font-size: .82rem; cursor: pointer; user-select: none;
+}
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.chip:has(input:checked) { background: linear-gradient(115deg, #a22661, #7221b4); border-color: transparent; color: #fff; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--destaque); outline-offset: 2px; }
+
+/* Playlists */
+.playlists-corpo { display: flex; gap: 16px; align-items: start; }
+.playlists-lateral { width: min(32%, 280px); display: grid; gap: 10px; }
+.playlists-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+.playlists-lista .btn { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.playlists-lista [aria-current] { border-color: var(--destaque); }
+.playlist-detalhe { flex: 1; min-width: 0; }
+.playlist-detalhe .linha input { flex: 1 1 200px; font-weight: 600; }
+.playlist-detalhe .detalhe { margin: 8px 0; }
+.subtitulo { font-size: 1rem; margin: 16px 0 8px; }
+.playlist-videos, .playlist-disponiveis { list-style: none; margin: 0; padding: 0; max-height: 32vh; overflow: auto; }
+.playlist-videos li, .playlist-disponiveis li {
+  display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--borda);
+}
+.playlist-videos li:first-child, .playlist-disponiveis li:first-child { border-top: 0; }
+.playlist-videos .numero { width: 2ch; text-align: right; color: var(--suave); font-variant-numeric: tabular-nums; }
+@media (max-width: 650px) {
+  .playlists-corpo { display: block; }
+  .playlists-lateral { width: 100%; margin-bottom: 12px; }
+}
 .capa img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .capa-icone { font-size: 2.65rem; }
 button.capa { cursor: pointer; }

@@ -113,6 +113,57 @@ test('validações', async () => {
   }
 });
 
+test('tipo hentai e gêneros', async () => {
+  let r = await req('POST', BASE, {
+    titulo: 'Teste H', tipo: 'hentai', status: 'quero_ver', episodioAtual: 1, totalEpisodios: 2,
+    generos: [' Romance ', 'Fantasia', 'Romance', ''],
+  });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(r.corpo.tipo, 'hentai');
+  assert.strictEqual(r.corpo.totalEpisodios, 2); // hentai tem episódios
+  assert.deepStrictEqual(r.corpo.generos, ['Romance', 'Fantasia']); // sem espaços, vazios ou repetidos
+
+  // item antigo sem "generos" continua válido
+  r = await req('POST', BASE, { titulo: 'Sem gênero', tipo: 'serie', status: 'quero_ver' });
+  assert.deepStrictEqual(r.corpo.generos, []);
+
+  for (const generos of ['texto', [1], Array(31).fill('x').map((x, i) => x + i), ['a'.repeat(41)]]) {
+    r = await req('POST', BASE, { titulo: 'X', tipo: 'anime', status: 'quero_ver', generos });
+    assert.strictEqual(r.status, 400, JSON.stringify(generos).slice(0, 50));
+  }
+});
+
+test('playlists: criar, listar, editar, excluir', async () => {
+  const URL_P = `${RAIZ}/api/playlists`;
+  let r = await req('GET', URL_P);
+  assert.deepStrictEqual(r.corpo, []);
+
+  r = await req('POST', URL_P, { nome: '  Favoritos  ', videos: ['a.mp4', 'b.mp4', 'a.mp4'] });
+  assert.strictEqual(r.status, 201);
+  const id = r.corpo.id;
+  assert.strictEqual(r.corpo.nome, 'Favoritos');
+  assert.deepStrictEqual(r.corpo.videos, ['a.mp4', 'b.mp4']);
+
+  r = await req('PUT', `${URL_P}/${id}`, { nome: 'Top', videos: ['b.mp4', 'a.mp4', 'c.mp4'] });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.corpo.videos, ['b.mp4', 'a.mp4', 'c.mp4']); // ordem preservada
+
+  const salvo = JSON.parse(fs.readFileSync(path.join(dataDir, 'playlists.json'), 'utf8'));
+  assert.strictEqual(salvo[0].nome, 'Top');
+
+  for (const corpo of [{ nome: '' }, { nome: 'x'.repeat(101) }, { nome: 'ok', videos: 'x' }, { nome: 'ok', videos: [5] }]) {
+    r = await req('POST', URL_P, corpo);
+    assert.strictEqual(r.status, 400, JSON.stringify(corpo).slice(0, 50));
+  }
+
+  r = await req('DELETE', `${URL_P}/${id}`);
+  assert.strictEqual(r.status, 204);
+  r = await req('DELETE', `${URL_P}/${id}`);
+  assert.strictEqual(r.status, 404);
+  r = await req('GET', URL_P);
+  assert.deepStrictEqual(r.corpo, []);
+});
+
 test('item inexistente retorna 404', async () => {
   const r = await req('DELETE', `${BASE}/nao-existe`);
   assert.strictEqual(r.status, 404);

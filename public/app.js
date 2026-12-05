@@ -1,19 +1,38 @@
 // Interface do App Mídia Perigosa (JavaScript puro, sem frameworks).
 
-const NOMES_TIPO = { filme: 'Filme', serie: 'Série', anime: 'Anime' };
+const NOMES_TIPO = { filme: 'Filme', serie: 'Série', anime: 'Anime', hentai: 'Hentai' };
+
+// Gêneros sugeridos no formulário, por tipo. Também dá para digitar outros.
+const GENEROS = {
+  filme: ['Ação', 'Aventura', 'Animação', 'Biografia', 'Comédia', 'Crime', 'Documentário', 'Drama',
+    'Esporte', 'Família', 'Fantasia', 'Faroeste', 'Ficção científica', 'Guerra', 'Histórico',
+    'Mistério', 'Musical', 'Romance', 'Suspense', 'Terror'],
+  serie: ['Ação', 'Aventura', 'Animação', 'Comédia', 'Crime', 'Documentário', 'Drama', 'Fantasia',
+    'Ficção científica', 'Histórico', 'Juvenil', 'Médica', 'Mistério', 'Policial', 'Reality show',
+    'Romance', 'Sitcom', 'Super-heróis', 'Suspense', 'Terror'],
+  anime: ['Ação', 'Aventura', 'Comédia', 'Drama', 'Ecchi', 'Esporte', 'Fantasia', 'Ficção científica',
+    'Gourmet', 'Harém', 'Histórico', 'Idol', 'Isekai', 'Josei', 'Magia', 'Mecha', 'Militar', 'Mistério',
+    'Musical', 'Psicológico', 'Romance', 'Seinen', 'Shoujo', 'Shounen', 'Slice of life', 'Sobrenatural',
+    'Super poderes', 'Terror', 'Vida escolar', 'Yaoi / BL', 'Yuri'],
+  hentai: ['BDSM', 'Comédia', 'Elfas', 'Escritório', 'Fantasia', 'Ficção científica', 'Futanari', 'Harém',
+    'Histórico', 'Isekai', 'MILF', 'Monster girl', 'NTR', 'Romance', 'Súcubos e demônias', 'Tentáculos',
+    'Vanilla', 'Yaoi', 'Yuri'],
+};
 const NOMES_STATUS = {
   quero_ver: 'Quero ver',
   assistindo: 'Assistindo',
   concluido: 'Concluído',
   abandonado: 'Abandonado',
 };
-const ICONES_TIPO = { filme: '🎬', serie: '📺', anime: '🌸' };
+const ICONES_TIPO = { filme: '🎬', serie: '📺', anime: '🌸', hentai: '🔞' };
 
 let midias = [];
 let videos = [];          // vídeos encontrados na pasta do PC
 let config = null;        // { pastaVideos, pastaExiste }
 let editandoId = null;
 let selecionados = new Set(); // vídeos marcados no formulário
+let generosSelecionados = new Set(); // gêneros marcados no formulário
+let playlists = [];
 
 const $ = (sel) => document.querySelector(sel);
 const lista = $('#lista');
@@ -22,6 +41,7 @@ const contador = $('#contador');
 const busca = $('#busca');
 const filtroTipo = $('#filtro-tipo');
 const filtroStatus = $('#filtro-status');
+const filtroGenero = $('#filtro-genero');
 const dialogo = $('#dialogo');
 const form = $('#formulario');
 const erroForm = $('#erro-form');
@@ -165,6 +185,7 @@ function itensFiltrados() {
     .filter((m) => !termo || normalizar(m.titulo).includes(termo))
     .filter((m) => !filtroTipo.value || m.tipo === filtroTipo.value)
     .filter((m) => !filtroStatus.value || m.status === filtroStatus.value)
+    .filter((m) => !filtroGenero.value || (m.generos ?? []).includes(filtroGenero.value))
     .sort((a, b) => {
       const comparadores = {
         titulo: () => ordemNatural(a.titulo, b.titulo),
@@ -217,13 +238,25 @@ function criarCartao(m) {
 
   const etiquetas = criar('div', 'etiquetas');
   etiquetas.append(
-    criar('span', 'etiqueta', NOMES_TIPO[m.tipo]),
+    criar('span', `etiqueta tipo-${m.tipo}`, NOMES_TIPO[m.tipo]),
     criar('span', `etiqueta st-${m.status}`, statusIcones[m.status] + ' ' + NOMES_STATUS[m.status]),
   );
   if (arquivos.length) {
     etiquetas.append(criar('span', 'etiqueta', `🎞️ ${arquivos.length} ${arquivos.length === 1 ? 'vídeo' : 'vídeos'}`));
   }
   info.append(etiquetas);
+
+  const generos = m.generos ?? [];
+  if (generos.length) {
+    const caixaGeneros = criar('div', 'etiquetas');
+    for (const g of generos.slice(0, 3)) caixaGeneros.append(criar('span', 'etiqueta genero', g));
+    if (generos.length > 3) {
+      const mais = criar('span', 'etiqueta genero', '+' + (generos.length - 3));
+      mais.title = generos.slice(3).join(', ');
+      caixaGeneros.append(mais);
+    }
+    info.append(caixaGeneros);
+  }
 
   const nota = criar('span', m.nota ? 'nota' : 'detalhe', m.nota ? '★ ' + m.nota + '/100' : 'Sem nota');
   if (m.nota) nota.style.backgroundColor = 'hsl(' + Math.round(m.nota * 1.2) + ' 66% 76%)';
@@ -294,8 +327,20 @@ function renderizarPainel() {
   }));
 }
 
+// Preenche o filtro de gênero com os gêneros que existem na biblioteca.
+function atualizarFiltroGenero() {
+  const atual = filtroGenero.value;
+  const todos = [...new Set(midias.flatMap((m) => m.generos ?? []))].sort(ordemNatural);
+  const opcoes = [new Option('Todos os gêneros', '')];
+  for (const g of todos) opcoes.push(new Option(g, g));
+  filtroGenero.replaceChildren(...opcoes);
+  filtroGenero.value = todos.includes(atual) ? atual : '';
+  filtroGenero.hidden = todos.length === 0;
+}
+
 function renderizar() {
   if (!carregado) return;
+  atualizarFiltroGenero();
   const foco = document.activeElement;
   const cartao = foco?.closest('.cartao');
   const indiceBotao = cartao ? [...cartao.querySelectorAll('button')].indexOf(foco) : -1;
@@ -319,6 +364,43 @@ function renderizar() {
 
 function atualizarCamposEpisodios() {
   camposEpisodios.hidden = form.tipo.value === 'filme';
+}
+
+// Mostra os gêneros sugeridos para o tipo escolhido, mais os que já estiverem marcados.
+function renderizarGeneros() {
+  const sugeridos = GENEROS[form.tipo.value] ?? [];
+  const extras = [...generosSelecionados].filter((g) => !sugeridos.includes(g)).sort(ordemNatural);
+  const caixa = $('#generos-lista');
+  caixa.replaceChildren(...[...sugeridos, ...extras].map((genero) => {
+    const rotulo = criar('label', 'chip');
+    const marcar = document.createElement('input');
+    marcar.type = 'checkbox';
+    marcar.checked = generosSelecionados.has(genero);
+    marcar.onchange = () => {
+      if (marcar.checked) generosSelecionados.add(genero); else generosSelecionados.delete(genero);
+      atualizarContagemGeneros();
+    };
+    rotulo.append(marcar, criar('span', '', genero));
+    return rotulo;
+  }));
+  atualizarContagemGeneros();
+}
+
+function atualizarContagemGeneros() {
+  $('#generos-contagem').textContent = generosSelecionados.size ? `(${generosSelecionados.size} marcado(s))` : '';
+}
+
+function adicionarGeneroDigitado() {
+  const campo = $('#genero-novo');
+  const genero = campo.value.trim().slice(0, 40);
+  if (!genero) return;
+  // Se já existir com outra grafia (maiúsculas/acentos), usa a existente.
+  const existente = [...(GENEROS[form.tipo.value] ?? []), ...generosSelecionados]
+    .find((g) => normalizar(g) === normalizar(genero));
+  generosSelecionados.add(existente ?? genero);
+  campo.value = '';
+  renderizarGeneros();
+  campo.focus();
 }
 
 function renderizarArquivos() {
@@ -376,7 +458,10 @@ async function abrirFormulario(m = null, preencher = {}) {
   form.totalEpisodios.value = dados.totalEpisodios ?? '';
   form.capaUrl.value = dados.capaUrl ?? '';
   selecionados = new Set(dados.arquivos ?? []);
+  generosSelecionados = new Set(dados.generos ?? []);
+  $('#genero-novo').value = '';
   atualizarCamposEpisodios();
+  renderizarGeneros();
   renderizarArquivos();
   dialogo.showModal();
   form.titulo.focus();
@@ -394,6 +479,7 @@ function dadosDoFormulario() {
     episodioAtual: form.episodioAtual.value,
     totalEpisodios: form.totalEpisodios.value,
     capaUrl: form.capaUrl.value,
+    generos: [...generosSelecionados].sort(ordemNatural),
     arquivos,
   };
   // Se for série/anime com vários vídeos e o total estiver vazio, usa a quantidade de vídeos.
@@ -424,15 +510,27 @@ async function salvarFormulario(evento) {
   }
 }
 
-async function removerItem(m) {
+// Diálogo de confirmação reutilizável. Retorna true se a pessoa confirmar.
+async function confirmar({ titulo, texto, detalhe }) {
   const confirmacao = $('#confirmacao');
-  $('#texto-confirmacao').textContent = 'Remover “' + m.titulo + '” da biblioteca?';
+  $('#titulo-confirmacao').textContent = titulo;
+  $('#texto-confirmacao').textContent = texto;
+  $('#detalhe-confirmacao').textContent = detalhe;
   confirmacao.returnValue = '';
   const resposta = new Promise((resolver) => {
     confirmacao.addEventListener('close', () => resolver(confirmacao.returnValue), { once: true });
   });
   confirmacao.showModal();
-  if (await resposta !== 'remover') return;
+  return await resposta === 'remover';
+}
+
+async function removerItem(m) {
+  const ok = await confirmar({
+    titulo: 'Remover mídia',
+    texto: 'Remover “' + m.titulo + '” da biblioteca?',
+    detalhe: 'O item sai da biblioteca. Seus vídeos continuam na pasta do PC.',
+  });
+  if (!ok) return;
 
   try {
     await api('DELETE', `/api/midias/${m.id}`);
@@ -706,7 +804,12 @@ function renderizarGaleria() {
         arquivos: itens.map((v) => v.caminho),
       });
     };
-    cabecalho.append(assistirPasta, criarItem);
+    const pastaPlaylist = criar('button', 'btn pequeno', '≡ Adicionar à playlist');
+    pastaPlaylist.onclick = () => abrirAdicionarPlaylist(
+      itens.map((v) => v.caminho),
+      `${itens.length} ${itens.length === 1 ? 'vídeo' : 'vídeos'} de “${pasta || 'pasta principal'}”`,
+    );
+    cabecalho.append(assistirPasta, criarItem, pastaPlaylist);
     bloco.append(cabecalho);
 
     const ul = criar('ul', 'videos-galeria');
@@ -718,6 +821,11 @@ function renderizarGaleria() {
       li.append(tocar1, criar('span', 'nome-video', v.nome), criar('span', 'detalhe', formatarTamanho(v.tamanho)));
       const m = vinculos.get(v.caminho);
       if (m) li.append(criar('span', 'etiqueta', `em: ${m.titulo}`));
+      const paraPlaylist = criar('button', 'btn pequeno', '≡ +');
+      paraPlaylist.title = 'Adicionar à playlist';
+      paraPlaylist.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
+      paraPlaylist.onclick = () => abrirAdicionarPlaylist([v.caminho], v.nome);
+      li.append(paraPlaylist);
       ul.append(li);
     }
     bloco.append(ul);
@@ -746,6 +854,255 @@ async function abrirGaleria() {
 
 $('#galeria-fechar').onclick = () => galeria.close();
 $('#galeria-busca').addEventListener('input', renderizarGaleria);
+
+// ---------- Playlists ----------
+
+const dialogoPlaylists = $('#playlists');
+let playlistAtualId = null;
+
+async function carregarPlaylists() {
+  playlists = await api('GET', '/api/playlists');
+  return playlists;
+}
+
+async function salvarPlaylist(p, mudancas) {
+  // Usa sempre a versão mais recente (os botões podem ter uma cópia antiga da playlist).
+  const atual = playlists.find((x) => x.id === p.id) ?? p;
+  const atualizada = await api('PUT', '/api/playlists/' + encodeURIComponent(p.id), { ...atual, ...mudancas });
+  const i = playlists.findIndex((x) => x.id === p.id);
+  if (i !== -1) playlists[i] = atualizada;
+  return atualizada;
+}
+
+async function criarPlaylist(nome, videosIniciais = []) {
+  const nova = await api('POST', '/api/playlists', { nome, videos: videosIniciais });
+  playlists.push(nova);
+  return nova;
+}
+
+function nomeNovaPlaylist() {
+  let n = playlists.length + 1;
+  while (playlists.some((p) => p.nome === 'Playlist ' + n)) n++;
+  return 'Playlist ' + n;
+}
+
+function renderizarListaPlaylists() {
+  const ul = $('#playlists-lista');
+  ul.replaceChildren(...playlists.map((p) => {
+    const li = criar('li');
+    const botao = criar('button', 'btn');
+    botao.append(criar('span', '', p.nome), criar('span', 'detalhe', String(p.videos.length)));
+    if (p.id === playlistAtualId) botao.setAttribute('aria-current', 'true');
+    botao.onclick = () => { playlistAtualId = p.id; renderizarPlaylists(); };
+    li.append(botao);
+    return li;
+  }));
+}
+
+function renderizarPlaylistAtual() {
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  $('#playlist-vazia').hidden = Boolean(p);
+  $('#playlist-editor').hidden = !p;
+  if (!p) return;
+
+  const nome = $('#playlist-nome');
+  if (document.activeElement !== nome) nome.value = p.nome;
+  const existentes = new Set(videos.map((v) => v.caminho));
+  $('#playlist-resumo').textContent = p.videos.length
+    ? `${p.videos.length} ${p.videos.length === 1 ? 'vídeo' : 'vídeos'}`
+    : 'Playlist vazia. Adicione vídeos abaixo ou pela Galeria de vídeos.';
+  $('#playlist-tocar').disabled = p.videos.length === 0;
+
+  // Vídeos da playlist, com mover para cima/baixo e remover.
+  $('#playlist-videos').replaceChildren(...p.videos.map((caminho, i) => {
+    const li = criar('li');
+    const nomeVideo = criar('span', 'nome-video', nomeArquivo(caminho));
+    nomeVideo.title = caminho;
+    const tocarDaqui = criar('button', 'btn pequeno', '▶');
+    tocarDaqui.setAttribute('aria-label', 'Tocar a partir de ' + nomeArquivo(caminho));
+    tocarDaqui.onclick = () => tocarPlaylist(p, i);
+    const subir = criar('button', 'btn pequeno', '↑');
+    subir.setAttribute('aria-label', 'Mover para cima');
+    subir.disabled = i === 0;
+    subir.onclick = () => moverNaPlaylist(p, i, -1);
+    const descer = criar('button', 'btn pequeno', '↓');
+    descer.setAttribute('aria-label', 'Mover para baixo');
+    descer.disabled = i === p.videos.length - 1;
+    descer.onclick = () => moverNaPlaylist(p, i, 1);
+    const tirar = criar('button', 'btn pequeno perigo', '✕');
+    tirar.setAttribute('aria-label', 'Tirar da playlist');
+    tirar.onclick = () => alterarVideosPlaylist(p, videosAtuais(p).filter((_, j) => j !== i));
+    li.append(criar('span', 'numero', String(i + 1)), tocarDaqui, nomeVideo);
+    if (!existentes.has(caminho)) li.append(criar('span', 'erro detalhe', '(não encontrado)'));
+    li.append(subir, descer, tirar);
+    return li;
+  }));
+
+  // Vídeos da pasta que ainda não estão na playlist.
+  const termo = normalizar($('#playlist-busca').value.trim());
+  const naPlaylist = new Set(p.videos);
+  const disponiveis = videos.filter((v) => !naPlaylist.has(v.caminho) && (!termo || normalizar(v.caminho).includes(termo)));
+  const ul = $('#playlist-disponiveis');
+  ul.replaceChildren(...disponiveis.slice(0, 300).map((v) => {
+    const li = criar('li');
+    const adicionar = criar('button', 'btn pequeno', '＋');
+    adicionar.setAttribute('aria-label', 'Adicionar ' + v.nome + ' à playlist');
+    adicionar.onclick = () => alterarVideosPlaylist(p, [...new Set([...videosAtuais(p), v.caminho])]);
+    const nomeVideo = criar('span', 'nome-video', v.caminho);
+    li.append(adicionar, nomeVideo, criar('span', 'detalhe', formatarTamanho(v.tamanho)));
+    return li;
+  }));
+  if (!disponiveis.length) {
+    ul.append(criar('li', 'detalhe', videos.length ? 'Nenhum outro vídeo encontrado.' : 'Nenhum vídeo na pasta. Configure a pasta de vídeos.'));
+  }
+}
+
+function renderizarPlaylists() {
+  renderizarListaPlaylists();
+  renderizarPlaylistAtual();
+}
+
+async function alterarVideosPlaylist(p, novosVideos) {
+  try {
+    await salvarPlaylist(p, { videos: novosVideos });
+    renderizarPlaylists();
+  } catch (err) {
+    notificar('Não foi possível salvar a playlist: ' + err.message);
+  }
+}
+
+function moverNaPlaylist(p, i, direcao) {
+  const lista = [...(playlists.find((x) => x.id === p.id) ?? p).videos];
+  [lista[i], lista[i + direcao]] = [lista[i + direcao], lista[i]];
+  alterarVideosPlaylist(p, lista);
+}
+
+// Versão mais recente da playlist (para os botões montarem a nova lista de vídeos).
+const videosAtuais = (p) => (playlists.find((x) => x.id === p.id) ?? p).videos;
+
+function tocarPlaylist(p, inicio = null) {
+  if (!p.videos.length) return;
+  dialogoPlaylists.close();
+  // Sem início definido, abre a lista para escolher; com início, toca dali.
+  abrirPlayer({ fila: [...p.videos], indice: inicio ?? 0, titulo: p.nome });
+  if (inicio !== null && p.videos.length > 1) tocar(inicio);
+}
+
+async function abrirPlaylists(selecionar = null) {
+  try {
+    await Promise.all([carregarPlaylists(), carregarVideos()]);
+  } catch (err) {
+    notificar('Não foi possível carregar as playlists: ' + err.message);
+    return;
+  }
+  if (selecionar) playlistAtualId = selecionar;
+  if (!playlists.some((p) => p.id === playlistAtualId)) playlistAtualId = playlists[0]?.id ?? null;
+  $('#playlist-busca').value = '';
+  renderizarPlaylists();
+  if (!dialogoPlaylists.open) dialogoPlaylists.showModal();
+}
+
+$('#playlist-nova').onclick = async () => {
+  try {
+    const nova = await criarPlaylist(nomeNovaPlaylist());
+    playlistAtualId = nova.id;
+    renderizarPlaylists();
+    $('#playlist-nome').select();
+  } catch (err) {
+    notificar(err.message);
+  }
+};
+
+// Renomeia ao sair do campo ou apertar Enter.
+async function renomearPlaylist() {
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  const campo = $('#playlist-nome');
+  const nome = campo.value.trim();
+  if (!p || nome === p.nome) return;
+  if (!nome) { campo.value = p.nome; return; }
+  try {
+    await salvarPlaylist(p, { nome });
+    renderizarListaPlaylists();
+  } catch (err) {
+    notificar(err.message);
+    campo.value = p.nome;
+  }
+}
+$('#playlist-nome').addEventListener('change', renomearPlaylist);
+$('#playlist-nome').addEventListener('keydown', (evento) => {
+  if (evento.key === 'Enter') { evento.preventDefault(); evento.target.blur(); }
+});
+$('#playlist-busca').addEventListener('input', renderizarPlaylistAtual);
+$('#playlist-tocar').onclick = () => {
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  if (p) tocarPlaylist(p);
+};
+$('#playlist-excluir').onclick = async () => {
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  if (!p) return;
+  const ok = await confirmar({
+    titulo: 'Excluir playlist',
+    texto: 'Excluir a playlist “' + p.nome + '”?',
+    detalhe: 'Só a playlist é apagada. Seus vídeos continuam na pasta do PC.',
+  });
+  if (!ok) return;
+  try {
+    await api('DELETE', '/api/playlists/' + encodeURIComponent(p.id));
+    playlists = playlists.filter((x) => x.id !== p.id);
+    playlistAtualId = playlists[0]?.id ?? null;
+    renderizarPlaylists();
+    notificar('Playlist excluída.');
+  } catch (err) {
+    notificar(err.message);
+  }
+};
+$('#playlists-fechar').onclick = () => dialogoPlaylists.close();
+
+// "Adicionar à playlist" (usado pela galeria): escolhe uma playlist existente ou cria uma nova.
+const dialogoAddPlaylist = $('#add-playlist');
+const formAddPlaylist = $('#form-add-playlist');
+let caminhosParaAdicionar = [];
+
+async function abrirAdicionarPlaylist(caminhos, descricao) {
+  try { await carregarPlaylists(); } catch (err) { notificar(err.message); return; }
+  caminhosParaAdicionar = caminhos;
+  $('#add-playlist-texto').textContent = descricao;
+  $('#erro-add-playlist').hidden = true;
+  const select = formAddPlaylist.playlist;
+  select.replaceChildren(
+    ...playlists.map((p) => new Option(`${p.nome} (${p.videos.length})`, p.id)),
+    new Option('＋ Nova playlist…', ''),
+  );
+  select.value = playlists[0]?.id ?? '';
+  formAddPlaylist.nome.value = '';
+  atualizarCampoNomeNova();
+  dialogoAddPlaylist.showModal();
+}
+
+function atualizarCampoNomeNova() {
+  const nova = formAddPlaylist.playlist.value === '';
+  $('#add-playlist-nome-rotulo').hidden = !nova;
+  formAddPlaylist.nome.required = nova;
+}
+
+formAddPlaylist.playlist.addEventListener('change', atualizarCampoNomeNova);
+$('#add-playlist-cancelar').onclick = () => dialogoAddPlaylist.close();
+formAddPlaylist.addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  try {
+    let p = playlists.find((x) => x.id === formAddPlaylist.playlist.value);
+    if (!p) p = await criarPlaylist(formAddPlaylist.nome.value.trim(), []);
+    const novos = caminhosParaAdicionar.filter((c) => !p.videos.includes(c));
+    await salvarPlaylist(p, { videos: [...p.videos, ...novos] });
+    dialogoAddPlaylist.close();
+    notificar(novos.length
+      ? `${novos.length} ${novos.length === 1 ? 'vídeo adicionado' : 'vídeos adicionados'} à playlist “${p.nome}”.`
+      : `Esses vídeos já estavam na playlist “${p.nome}”.`);
+  } catch (err) {
+    $('#erro-add-playlist').textContent = err.message;
+    $('#erro-add-playlist').hidden = false;
+  }
+});
 
 // ---------- Configuração da pasta ----------
 
@@ -777,10 +1134,16 @@ $('#config-cancelar').onclick = () => dialogoConfig.close();
 
 $('#btn-adicionar').onclick = () => abrirFormulario();
 $('#btn-galeria').onclick = abrirGaleria;
+$('#btn-playlists').onclick = () => abrirPlaylists();
 $('#btn-config').onclick = abrirConfig;
 $('#btn-cancelar').onclick = () => dialogo.close();
 form.addEventListener('submit', salvarFormulario);
-form.tipo.addEventListener('change', atualizarCamposEpisodios);
+form.tipo.addEventListener('change', () => { atualizarCamposEpisodios(); renderizarGeneros(); });
+$('#genero-adicionar').onclick = adicionarGeneroDigitado;
+$('#genero-novo').addEventListener('keydown', (evento) => {
+  if (evento.key === 'Enter') { evento.preventDefault(); adicionarGeneroDigitado(); }
+});
+filtroGenero.addEventListener('change', renderizar);
 $('#arquivos-busca').addEventListener('input', renderizarArquivos);
 $('#arquivos-todos').onclick = () => {
   for (const c of JSON.parse($('#arquivos-lista').dataset.visiveis || '[]')) selecionados.add(c);
@@ -821,7 +1184,7 @@ $('#acao-vazio').onclick = () => {
     if (!$('#btn-adicionar').disabled) abrirFormulario();
     return;
   }
-  busca.value = filtroTipo.value = filtroStatus.value = '';
+  busca.value = filtroTipo.value = filtroStatus.value = filtroGenero.value = '';
   renderizar();
   busca.focus();
 };

@@ -16,7 +16,9 @@ const DATA_FILE = path.join(DATA_DIR, 'midias.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const PASTA_VIDEOS_PADRAO = process.env.VIDEOS_DIR || path.join(os.homedir(), 'Videos');
 
-const TIPOS = ['filme', 'serie', 'anime'];
+const PLAYLISTS_FILE = path.join(DATA_DIR, 'playlists.json');
+
+const TIPOS = ['filme', 'serie', 'anime', 'hentai'];
 const STATUS = ['quero_ver', 'assistindo', 'concluido', 'abandonado'];
 
 // Formatos que os navegadores costumam conseguir tocar (MKV depende do codec do arquivo).
@@ -50,6 +52,8 @@ function gravarJson(arquivo, dados) {
 
 const carregar = () => lerJson(DATA_FILE, []);
 const salvar = (itens) => gravarJson(DATA_FILE, itens);
+const carregarPlaylists = () => lerJson(PLAYLISTS_FILE, []);
+const salvarPlaylists = (playlists) => gravarJson(PLAYLISTS_FILE, playlists);
 
 function carregarConfig() {
   return { pastaVideos: PASTA_VIDEOS_PADRAO, ...lerJson(CONFIG_FILE, {}) };
@@ -173,16 +177,35 @@ function validar(dados) {
     throw new Error('A URL da capa deve começar com http:// ou https://');
   }
 
-  const arquivos = dados.arquivos ?? [];
-  if (!Array.isArray(arquivos) || arquivos.length > 5000
-      || arquivos.some((a) => typeof a !== 'string' || !a || a.length > 1000)) {
-    throw new Error('Lista de arquivos de vídeo inválida.');
+  const arquivos = validarCaminhos(dados.arquivos);
+
+  const generos = dados.generos ?? [];
+  if (!Array.isArray(generos) || generos.length > 30 || generos.some((g) => typeof g !== 'string')) {
+    throw new Error('Lista de gêneros inválida.');
   }
+  const generosLimpos = [...new Set(generos.map((g) => g.trim()).filter(Boolean))];
+  if (generosLimpos.some((g) => g.length > 40)) throw new Error('Cada gênero pode ter no máximo 40 letras.');
 
   return {
     titulo, tipo: dados.tipo, status: dados.status, nota, episodioAtual, totalEpisodios, capaUrl,
-    arquivos: [...new Set(arquivos)],
+    generos: generosLimpos, arquivos,
   };
+}
+
+function validarCaminhos(lista) {
+  const caminhos = lista ?? [];
+  if (!Array.isArray(caminhos) || caminhos.length > 5000
+      || caminhos.some((a) => typeof a !== 'string' || !a || a.length > 1000)) {
+    throw new Error('Lista de arquivos de vídeo inválida.');
+  }
+  return [...new Set(caminhos)];
+}
+
+function validarPlaylist(dados) {
+  const nome = String(dados.nome ?? '').trim();
+  if (!nome) throw new Error('Dê um nome para a playlist.');
+  if (nome.length > 100) throw new Error('O nome da playlist pode ter no máximo 100 letras.');
+  return { nome, videos: validarCaminhos(dados.videos) };
 }
 
 // ---------- HTTP ----------
@@ -249,6 +272,38 @@ async function tratarConfig(req, res) {
   return responderJson(res, 405, { erro: 'Método não permitido.' });
 }
 
+async function tratarPlaylists(req, res, id) {
+  const playlists = carregarPlaylists();
+  if (!id && req.method === 'GET') return responderJson(res, 200, playlists);
+
+  if (!id && req.method === 'POST') {
+    const agora = new Date().toISOString();
+    const nova = { id: crypto.randomUUID(), ...validarPlaylist(await lerCorpo(req)), criadoEm: agora, atualizadoEm: agora };
+    playlists.push(nova);
+    salvarPlaylists(playlists);
+    return responderJson(res, 201, nova);
+  }
+
+  const indice = playlists.findIndex((p) => p.id === id);
+  if (!id || indice === -1) return responderJson(res, 404, { erro: 'Playlist não encontrada.' });
+
+  if (req.method === 'GET') return responderJson(res, 200, playlists[indice]);
+
+  if (req.method === 'PUT') {
+    playlists[indice] = { ...playlists[indice], ...validarPlaylist(await lerCorpo(req)), atualizadoEm: new Date().toISOString() };
+    salvarPlaylists(playlists);
+    return responderJson(res, 200, playlists[indice]);
+  }
+
+  if (req.method === 'DELETE') {
+    playlists.splice(indice, 1);
+    salvarPlaylists(playlists);
+    res.writeHead(204); return res.end();
+  }
+
+  return responderJson(res, 405, { erro: 'Método não permitido.' });
+}
+
 async function tratarApi(req, res, url) {
   const partes = url.pathname.split('/').filter(Boolean); // ['api','midias',id?]
 
@@ -260,6 +315,8 @@ async function tratarApi(req, res, url) {
       if (!pastaExiste(pastaVideos)) return responderJson(res, 200, []);
       return responderJson(res, 200, listarVideos(pastaVideos));
     }
+
+    if (partes[1] === 'playlists' && partes.length <= 3) return await tratarPlaylists(req, res, partes[2]);
 
     if (partes[1] !== 'midias' || partes.length > 3) return responderJson(res, 404, { erro: 'Rota não encontrada.' });
     const id = partes[2];
