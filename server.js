@@ -524,6 +524,60 @@ async function listarVideosComCache(pastas) {
   return lista;
 }
 
+// Vídeos que mudaram de pasta: se um arquivo de uma obra ou playlist sumiu, procura nas pastas de vídeos
+// um arquivo com o mesmo nome e atualiza o caminho. Só troca quando existe exatamente um arquivo com aquele nome.
+let ultimaProcuraMovidos = { chave: '', quando: 0 };
+async function reencontrarMovidos() {
+  const existe = (c) => { try { return fs.statSync(c).isFile(); } catch { return false; } };
+  const faltando = new Set();
+  for (const i of carregar()) for (const c of i.arquivos ?? []) if (!existe(c)) faltando.add(c);
+  for (const p of carregarPlaylists()) {
+    for (const it of p.itens) if (it.tipo === 'video' && !existe(it.caminho)) faltando.add(it.caminho);
+  }
+  if (!faltando.size) return {};
+  // Se os mesmos arquivos continuam sumidos, não lê as pastas de novo a cada pedido.
+  const chave = [...faltando].sort().join('\n');
+  if (ultimaProcuraMovidos.chave === chave && Date.now() - ultimaProcuraMovidos.quando < 30 * 1000) return {};
+  ultimaProcuraMovidos = { chave, quando: Date.now() };
+
+  const porNome = new Map();
+  // Lê as pastas na hora (sem a lista guardada de segundos atrás): o vídeo pode ter acabado de ser movido.
+  const pastas = carregarConfig().pastas;
+  const lista = await listarVideos(pastas);
+  cacheVideos = { chave: JSON.stringify(pastas), quando: Date.now(), lista };
+  for (const v of lista) {
+    const nome = v.nome.toLowerCase();
+    porNome.set(nome, porNome.has(nome) ? null : v.caminho); // nome repetido: não dá para saber qual é
+  }
+  const movidos = {};
+  for (const c of faltando) {
+    const novo = porNome.get(path.basename(c).toLowerCase());
+    if (novo && existe(novo)) movidos[c] = novo;
+  }
+  if (!Object.keys(movidos).length) return movidos;
+
+  // Lê de novo e grava sem pausas no meio, para não desfazer outra gravação feita durante a procura.
+  const trocar = (c) => movidos[c] ?? c;
+  const itens = carregar();
+  let mudouItens = false;
+  for (const i of itens) {
+    if (!i.arquivos?.some((c) => movidos[c])) continue;
+    i.arquivos = [...new Set(i.arquivos.map(trocar))];
+    mudouItens = true;
+  }
+  if (mudouItens) salvar(itens);
+  const playlists = carregarPlaylists();
+  let mudouPlaylists = false;
+  for (const p of playlists) {
+    for (const it of p.itens) {
+      if (it.tipo === 'video' && movidos[it.caminho]) { it.caminho = movidos[it.caminho]; mudouPlaylists = true; }
+    }
+  }
+  if (mudouPlaylists) salvarPlaylists(playlists);
+  ultimaProcuraMovidos = { chave: '', quando: 0 };
+  return movidos;
+}
+
 let procurando = null; // uma busca por vez, mesmo que o botão seja clicado de novo
 
 // ---------- Estatísticas (tempo assistido por dia) ----------
@@ -842,6 +896,10 @@ async function tratarApi(req, res, url) {
     if (partes[1] === 'miniaturas' && partes.length === 2 && req.method === 'POST') return await guardarMiniatura(req, res);
 
     if (partes[1] === 'escolher-videos' && partes.length === 2 && req.method === 'POST') return await escolherVideos(req, res);
+
+    if (partes[1] === 'reencontrar-videos' && partes.length === 2 && req.method === 'POST') {
+      return responderJson(res, 200, { movidos: await reencontrarMovidos() });
+    }
 
     if (partes[1] !== 'midias' || partes.length > 3) return responderJson(res, 404, { erro: 'Rota não encontrada.' });
     const id = partes[2];

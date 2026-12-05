@@ -1197,11 +1197,42 @@ video.addEventListener('ended', () => {
 });
 
 video.addEventListener('play', limparContagem);
-video.addEventListener('error', () => {
-  if (!video.getAttribute('src')) return;
+// Vídeos que mudaram de pasta: o servidor procura um arquivo com o mesmo nome nas pastas de vídeos
+// e atualiza as obras e playlists. Aqui o "onde você parou" vai junto para o caminho novo.
+async function reencontrarMovidos() {
+  const { movidos = {} } = await api('POST', '/api/reencontrar-videos');
+  const pares = Object.entries(movidos);
+  if (!pares.length) return movidos;
+  for (const [antigo, novo] of pares) {
+    const posicao = ler(chavePosicao(antigo));
+    if (posicao !== null && ler(chavePosicao(novo)) === null) guardar(chavePosicao(novo), posicao);
+  }
+  if (carregamento) await carregamento;
+  await Promise.all([carregarBiblioteca(), carregarPlaylists().catch(() => {})]);
+  notificar(pares.length === 1 ? '📂 Um vídeo mudou de pasta: o app achou e atualizou o caminho.'
+    : `📂 ${pares.length} vídeos mudaram de pasta: o app achou e atualizou os caminhos.`);
+  return movidos;
+}
+
+let ultimoReencontro = '';
+video.addEventListener('error', async () => {
+  if (!video.getAttribute('src') || !tocando) return;
+  const caminho = tocando.fila[tocando.indice];
+  if (ultimoReencontro !== caminho) { // tenta uma vez por vídeo: ele pode ter mudado de pasta
+    ultimoReencontro = caminho;
+    try {
+      const movidos = await reencontrarMovidos();
+      if (movidos[caminho] && tocando?.fila[tocando.indice] === caminho) {
+        tocando.fila = tocando.fila.map((c) => movidos[c] ?? c);
+        return tocar(tocando.indice);
+      }
+    } catch { /* sem servidor: mostra o aviso abaixo */ }
+  }
+  if (!video.error || tocando?.fila[tocando.indice] !== caminho) return;
   const erro = $('#player-erro');
-  erro.textContent = 'Não foi possível tocar este vídeo. Confira se ele ainda está na pasta. '
-    + 'O Edge pode não reconhecer alguns formatos, como certos arquivos MKV.';
+  erro.textContent = 'Não foi possível tocar este vídeo. Se você mudou ele de pasta ou de nome, '
+    + 'confira se a pasta nova está em ⚙ Configurações, ou edite o item e escolha o vídeo de novo. '
+    + 'O Edge também pode não reconhecer alguns formatos, como certos arquivos MKV.';
   erro.hidden = false;
 });
 
@@ -2895,6 +2926,8 @@ recarregar();
 carregarVideos();
 // Para os botões "Minha lista" dos cartões saberem o que já está nela.
 carregarPlaylists().then(() => { if (midias.length) renderizar(); }).catch(() => {});
+// Se algum vídeo mudou de pasta desde a última vez, o app já acha e atualiza ao abrir.
+reencontrarMovidos().catch(() => {});
 
 // Avisa o servidor que o app continua aberto (ele desliga sozinho quando aberto pelo atalho).
 setInterval(() => { api('GET', '/api/ping').catch(() => {}); }, 30 * 1000);

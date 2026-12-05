@@ -584,3 +584,43 @@ test('gravações ao mesmo tempo não se apagam', async () => {
   for (const p of pls) await req('DELETE', `${RAIZ}/api/playlists/${p.corpo.id}`);
   for (const id of ids) await req('DELETE', `${BASE}/${id}`);
 });
+
+test('vídeos que mudaram de pasta são achados pelo nome e os caminhos atualizados', async () => {
+  const URL_R = `${RAIZ}/api/reencontrar-videos`;
+  const antiga = path.join(outraPasta, 'Pasta Antiga');
+  const nova = path.join(outraPasta, 'Sub', 'Pasta Nova');
+  fs.mkdirSync(antiga, { recursive: true });
+  fs.mkdirSync(nova, { recursive: true });
+  for (const n of ['Mudou 1.mp4', 'Mudou 2.mp4', 'Repetido.mp4', 'Some.mp4']) fs.writeFileSync(path.join(antiga, n), 'xx');
+  const obra = (await req('POST', BASE, { titulo: 'Mudou', tipo: 'anime', status: 'assistindo',
+    arquivos: ['Mudou 1.mp4', 'Mudou 2.mp4', 'Repetido.mp4', 'Some.mp4'].map((n) => path.join(antiga, n)) })).corpo;
+  const pl = (await req('POST', `${RAIZ}/api/playlists`, { nome: 'Movida',
+    itens: [{ tipo: 'video', caminho: path.join(antiga, 'Mudou 2.mp4') }] })).corpo;
+
+  // nada sumiu: nada muda
+  let r = await req('POST', URL_R);
+  assert.deepStrictEqual(r.corpo, { movidos: {} });
+
+  // move a pasta; "Repetido" passa a existir em dois lugares (não dá para saber qual é) e "Some" é apagado
+  for (const n of ['Mudou 1.mp4', 'Mudou 2.mp4', 'Repetido.mp4']) fs.renameSync(path.join(antiga, n), path.join(nova, n));
+  fs.writeFileSync(path.join(outraPasta, 'Repetido.mp4'), 'xx');
+  fs.rmSync(path.join(antiga, 'Some.mp4'));
+  r = await req('POST', URL_R);
+  assert.deepStrictEqual(r.corpo.movidos, {
+    [path.join(antiga, 'Mudou 1.mp4')]: path.join(nova, 'Mudou 1.mp4'),
+    [path.join(antiga, 'Mudou 2.mp4')]: path.join(nova, 'Mudou 2.mp4'),
+  });
+  const atualizada = (await req('GET', `${BASE}/${obra.id}`)).corpo;
+  assert.deepStrictEqual(atualizada.arquivos, [path.join(nova, 'Mudou 1.mp4'), path.join(nova, 'Mudou 2.mp4'),
+    path.join(antiga, 'Repetido.mp4'), path.join(antiga, 'Some.mp4')]);
+  const plAtualizada = (await req('GET', `${RAIZ}/api/playlists/${pl.id}`)).corpo;
+  assert.deepStrictEqual(plAtualizada.itens, [{ tipo: 'video', caminho: path.join(nova, 'Mudou 2.mp4') }]);
+  assert.strictEqual((await fetch(urlVideoEscolha(path.join(nova, 'Mudou 1.mp4')))).status, 200);
+
+  // os que continuam sumidos não fazem o app ler as pastas de novo a cada pedido
+  r = await req('POST', URL_R);
+  assert.deepStrictEqual(r.corpo, { movidos: {} });
+
+  await req('DELETE', `${BASE}/${obra.id}`);
+  await req('DELETE', `${RAIZ}/api/playlists/${pl.id}`);
+});
