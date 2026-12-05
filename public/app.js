@@ -415,6 +415,7 @@ function renderizarPainel() {
   $('#recentes').replaceChildren(...outros.slice(0, 6).map((item) => {
     const botao = criar('button', 'btn retoma');
     botao.dataset.tipo = item.tipo;
+    botao.dataset.foco = 'retoma:' + item.id;
     const textos = criar('span', 'retoma-texto');
     textos.append(criar('strong', '', item.titulo), criar('span', 'detalhe', textoProximo(item)));
     botao.append(miniCapa(item), textos);
@@ -489,10 +490,12 @@ function criarDestaque(m) {
   const botoes = criar('div', 'linha');
   if (m.arquivos?.length) {
     const continuar = criar('button', 'btn primario', rotuloContinuar(m));
+    continuar.dataset.foco = 'destaque-continuar';
     continuar.onclick = () => continuarItem(m);
     botoes.append(continuar);
   }
   const detalhes = criar('button', 'btn', 'Detalhes');
+  detalhes.dataset.foco = 'destaque-detalhes';
   detalhes.onclick = () => abrirObra(m);
   botoes.append(detalhes);
   info.append(botoes);
@@ -569,7 +572,8 @@ function renderizarPrateleiras(itens) {
       topo.append(ver);
     }
     const fileira = criar('div', 'fileira');
-    fileira.append(...obras.map(criarCartaoPequeno));
+    // No máximo 30 por fileira (com biblioteca grande, desenhar tudo deixaria a tela lenta).
+    fileira.append(...obras.slice(0, 30).map(criarCartaoPequeno));
     secao.append(topo, fileira);
     return secao;
   }));
@@ -589,9 +593,12 @@ function atualizarFiltroGenero() {
 function renderizar() {
   if (!carregado) return;
   atualizarFiltroGenero();
+  // Guarda onde estava o foco do teclado, para devolver depois de redesenhar a tela.
   const foco = document.activeElement;
-  const cartao = foco?.closest('.cartao');
+  const cartao = foco?.closest('main .cartao');
   const indiceBotao = cartao ? [...cartao.querySelectorAll('button')].indexOf(foco) : -1;
+  const prateleiraFoco = cartao ? [...document.querySelectorAll('.prateleira')].indexOf(cartao.closest('.prateleira')) : -1;
+  const chaveFoco = foco?.closest?.('main') ? foco.dataset.foco : undefined;
   const itens = itensFiltrados();
   // Prateleiras só sem busca/filtros; com filtro, volta para a grade (fica mais fácil de achar).
   const filtrando = Boolean(busca.value.trim() || filtroTipo.value || filtroStatus.value || filtroGenero.value);
@@ -612,8 +619,14 @@ function renderizar() {
   acao.disabled = !midias.length && offline;
   renderizarPainel();
   if (dialogoObra.open) renderizarObra();
-  if (indiceBotao >= 0 && !document.querySelector('dialog[open]')) {
-    const novo = [...lista.children].find((el) => el.dataset.id === cartao.dataset.id);
+  if (document.querySelector('dialog[open]')) return;
+  if (chaveFoco) {
+    const destino = document.querySelector(`main [data-foco="${CSS.escape(chaveFoco)}"]`);
+    if (destino) return destino.focus({ preventScroll: true });
+  }
+  if (indiceBotao >= 0) {
+    const area = prateleiraFoco >= 0 ? document.querySelectorAll('.prateleira')[prateleiraFoco] : lista;
+    const novo = area && [...area.querySelectorAll('.cartao')].find((el) => el.dataset.id === cartao.dataset.id);
     const destino = novo?.querySelectorAll('button')[indiceBotao] || busca;
     destino.focus({ preventScroll: true });
   }
@@ -982,6 +995,7 @@ function abrirPlayer({ item = null, fila, indice = 0, titulo, aoTerminar = null 
 
 function mostrarModoEscolha(escolhendo) {
   tocando.escolhendo = escolhendo;
+  player.classList.toggle('escolhendo', escolhendo); // no modo cinema, a lista de episódios aparece só aqui
   $('#player-escolha').hidden = !escolhendo;
   video.hidden = escolhendo;
   $('.player-controles').hidden = escolhendo;
@@ -2031,7 +2045,7 @@ async function buscarAnilist(titulo, adulto, soFilmes = false) {
   const dados = await resp.json();
   return (dados.data?.Page?.media ?? []).map((x) => ({
     titulo: x.title.english || x.title.romaji, ano: x.seasonYear, episodios: x.episodes,
-    capa: x.coverImage.extraLarge || x.coverImage.large, fonte: 'AniList',
+    capa: x.coverImage.extraLarge || x.coverImage.large, previa: x.coverImage.large, fonte: 'AniList',
   }));
 }
 
@@ -2039,10 +2053,12 @@ async function buscarTvmaze(titulo) {
   const resp = await fetch('https://api.tvmaze.com/search/shows?q=' + encodeURIComponent(titulo));
   if (!resp.ok) throw new Error('TVmaze respondeu ' + resp.status);
   return (await resp.json()).filter((x) => x.show?.image).slice(0, 8).map(({ show }) => ({
-    titulo: show.name, ano: show.premiered?.slice(0, 4), capa: show.image.original || show.image.medium, fonte: 'TVmaze',
+    titulo: show.name, ano: show.premiered?.slice(0, 4), capa: show.image.original || show.image.medium,
+    previa: show.image.medium || show.image.original, fonte: 'TVmaze',
   }));
 }
 
+let buscaCapaAtual = 0;
 async function buscarCapa() {
   const titulo = form.titulo.value.trim();
   const caixa = $('#capa-resultados');
@@ -2062,9 +2078,11 @@ async function buscarCapa() {
   const buscas = tipo === 'serie' ? [buscarTvmaze(titulo)]
     : tipo === 'filme' ? [buscarAnilist(titulo, false, true)]
       : [buscarAnilist(titulo, tipo === 'hentai')];
+  const minhaBusca = ++buscaCapaAtual;
   const respostas = await Promise.allSettled(buscas);
   botao.disabled = false;
-  if (!caixa.isConnected || !dialogo.open) return;
+  // Se outra busca começou nesse meio-tempo (ou o formulário fechou), ignora esta resposta.
+  if (minhaBusca !== buscaCapaAtual || !dialogo.open) return;
   const resultados = respostas.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   if (!resultados.length) {
     status.textContent = respostas.every((r) => r.status === 'rejected')
@@ -2079,7 +2097,7 @@ async function buscarCapa() {
     const botaoCapa = criar('button', 'capa-opcao');
     botaoCapa.type = 'button';
     botaoCapa.title = `${r.titulo}${r.ano ? ' (' + r.ano + ')' : ''} · ${r.fonte}`;
-    botaoCapa.append(imagemCapa(r.capa), criar('span', 'capa-opcao-titulo', r.titulo + (r.ano ? ` (${r.ano})` : '')));
+    botaoCapa.append(imagemCapa(r.previa || r.capa), criar('span', 'capa-opcao-titulo', r.titulo + (r.ano ? ` (${r.ano})` : '')));
     botaoCapa.onclick = () => {
       form.capaUrl.value = r.capa;
       if (tipo !== 'filme' && r.episodios && !form.totalEpisodios.value) form.totalEpisodios.value = r.episodios;
@@ -2257,7 +2275,7 @@ $('#arquivos-todos').onclick = () => {
   renderizarArquivos();
 };
 $('#arquivos-nenhum').onclick = () => { selecionados.clear(); renderizarArquivos(); };
-busca.addEventListener('input', renderizar);
+busca.addEventListener('input', aposDigitar(renderizar)); // com biblioteca grande, não trava a digitação
 filtroTipo.addEventListener('change', renderizar);
 filtroStatus.addEventListener('change', renderizar);
 

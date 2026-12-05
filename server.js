@@ -674,7 +674,24 @@ if (AUTO_DESLIGAR) {
   }, Math.min(15 * 1000, limite / 3)).unref();
 }
 
+// Proteção contra sites maliciosos abertos no navegador:
+// - o endereço pedido tem que ser o do próprio app (bloqueia o truque de "DNS rebinding",
+//   em que um site finge ser o 127.0.0.1 para ler seus dados);
+// - pedidos que mudam algo (POST/PUT/DELETE) vindos de outra página são recusados.
+const ENDERECOS_DO_APP = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+function pedidoPermitido(req) {
+  if (!ENDERECOS_DO_APP.has(String(req.headers.host ?? '').toLowerCase())) return false;
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  const origem = req.headers.origin;
+  if (origem === undefined) return true; // programas locais (PowerShell, testes) não mandam "Origin"
+  return /^http:\/\//i.test(origem) && ENDERECOS_DO_APP.has(origem.slice(7).toLowerCase());
+}
+
 const servidor = http.createServer((req, res) => {
+  if (!pedidoPermitido(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Pedido recusado.');
+  }
   ultimoContato = Date.now();
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/api/ping') {

@@ -430,3 +430,26 @@ test('miniaturas: guarda e entrega só de vídeos das pastas', async () => {
   assert.strictEqual(r.status, 400);
   assert.strictEqual((await fetch(`${RAIZ}/miniatura?c=${encodeURIComponent(path.join(os.tmpdir(), 'x.mp4'))}`)).status, 404);
 });
+
+test('recusa pedidos de sites de fora (proteção contra sites maliciosos)', async () => {
+  const http = require('node:http');
+  const pedir = (metodo, caminho, headers, corpo) => new Promise((resolve, reject) => {
+    const r = http.request(`${RAIZ}${caminho}`, { method: metodo, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    r.on('error', reject);
+    r.end(corpo);
+  });
+  const corpo = JSON.stringify({ titulo: 'Invasor', tipo: 'filme', status: 'quero_ver' });
+  const json = { 'Content-Type': 'application/json' };
+  // outro site tentando criar item ou mandar procurar no PC
+  assert.strictEqual(await pedir('POST', '/api/midias', { ...json, Origin: 'https://site-malicioso.com' }, corpo), 403);
+  assert.strictEqual(await pedir('POST', '/api/procurar-pastas', { Origin: 'http://127.0.0.1:1234' }), 403);
+  assert.strictEqual(await pedir('POST', '/api/midias', { ...json, Origin: 'null' }, corpo), 403);
+  // "DNS rebinding": endereço com outro nome, mesmo chegando no 127.0.0.1
+  assert.strictEqual(await pedir('GET', '/api/midias', { Host: `ataque.exemplo.com:${PORT}` }), 403);
+  // a própria janela do app (por 127.0.0.1 ou localhost) continua funcionando
+  assert.strictEqual(await pedir('GET', '/api/midias', { Host: `localhost:${PORT}` }), 200);
+  assert.strictEqual(await pedir('POST', '/api/historico', { ...json, Origin: `http://localhost:${PORT}`, Host: `localhost:${PORT}` },
+    JSON.stringify({ data: '2026-12-06', chave: 'x', segundos: 5 })), 200);
+  const r = await req('GET', BASE);
+  assert.ok(!r.corpo.some((m) => m.titulo === 'Invasor'));
+});
