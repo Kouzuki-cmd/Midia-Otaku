@@ -550,7 +550,7 @@ function arquivoMiniatura(caminho) {
 
 function caminhoPermitido(caminho) {
   return typeof caminho === 'string' && caminho.length <= 1000 && path.isAbsolute(caminho)
-    && dentroDasPastas(caminho, carregarConfig().pastas);
+    && dentroDasPastas(caminho, [...carregarConfig().pastas, ...carregarConfig().pastasWallpapers]);
 }
 
 function servirMiniatura(req, res, url) {
@@ -668,7 +668,9 @@ function aplicarWallpaper(arquivo) {
   }
   if (process.platform !== 'win32') return Promise.reject(new Error('Definir wallpaper só funciona no Windows.'));
   return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT_WALLPAPER], {
+    // Caminho completo do PowerShell do Windows: nunca usa um "powershell.exe" de outra pasta.
+    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT_WALLPAPER], {
       env: { ...process.env, MO_WALLPAPER: arquivo, MO_CONVERTIDO: path.join(DATA_DIR, 'wallpaper-atual.jpg') },
       windowsHide: true,
       timeout: 30 * 1000,

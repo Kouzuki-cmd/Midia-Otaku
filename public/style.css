@@ -417,3 +417,4 @@ kbd {
 #wallpaper-anterior { left: 10px; }
 #wallpaper-proximo { right: 10px; }
 .wallpaper-acoes { justify-content: space-between; margin-top: 12px; }
+.wallpaper-rodape .btn { flex: none; white-space: nowrap; }

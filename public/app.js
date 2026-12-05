@@ -2352,7 +2352,9 @@ function renderizarWallpapers() {
     img.alt = '';
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.src = urlWallpaper(w.caminho);
+    // Miniatura pequena guardada no servidor; se ainda não existir, é gerada agora.
+    img.onerror = () => gerarMiniaturaImagem(w.caminho, img);
+    img.src = '/miniatura?c=' + encodeURIComponent(w.caminho);
     ver.append(img);
     if (ehWallpaperAtual(w.caminho)) ver.append(criar('span', 'wallpaper-selo', '✓ Em uso'));
     ver.onclick = () => verWallpaper(i);
@@ -2370,6 +2372,31 @@ function renderizarWallpapers() {
   if (wallpapersNaTela.length > 600) {
     grade.append(criar('p', 'detalhe', `Mostrando 600 de ${wallpapersNaTela.length}. Use a busca para achar os outros.`));
   }
+}
+
+// Abrir um wallpaper 4K inteiro só para mostrar a miniatura gastaria uns 30 MB de memória por imagem.
+// Então cada um é reduzido uma vez (480 px de largura), uma imagem por vez, e guardado no servidor.
+let filaMiniImagens = Promise.resolve();
+function gerarMiniaturaImagem(caminho, img) {
+  img.onerror = () => { img.onerror = null; img.src = urlWallpaper(caminho); }; // último recurso: a imagem inteira
+  filaMiniImagens = filaMiniImagens.then(async () => {
+    if (!img.isConnected) return; // a aba foi fechada antes de chegar a vez desta imagem
+    try {
+      const resp = await fetch(urlWallpaper(caminho));
+      if (!resp.ok) throw new Error('imagem indisponível');
+      const bitmap = await createImageBitmap(await resp.blob(), { resizeWidth: 480, resizeQuality: 'high' });
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const imagem = canvas.toDataURL('image/jpeg', 0.82);
+      img.src = imagem;
+      api('POST', '/api/miniaturas', { caminho, imagem }).catch(() => {});
+    } catch {
+      img.src = urlWallpaper(caminho);
+    }
+  });
 }
 
 function caminhoCurtoWallpaper(caminho) {
