@@ -96,6 +96,24 @@
       <label>Título *
         <input name="titulo" required maxlength="200">
       </label>
+      <fieldset class="arquivos">
+        <legend>Vídeos do PC <span id="arquivos-contagem" class="detalhe"></span></legend>
+        <div class="escolher-pc">
+          <button type="button" id="escolher-videos" class="btn primario">📂 Escolher vídeos no PC</button>
+          <button type="button" id="escolher-pasta" class="btn">📁 Escolher pasta inteira</button>
+          <span id="escolher-status" class="detalhe" role="status"></span>
+        </div>
+        <details id="arquivos-manual" class="avulsos">
+          <summary>Ou marque na lista dos vídeos que o app já encontrou</summary>
+          <p id="arquivos-aviso" class="detalhe" hidden></p>
+        <div class="linha-arquivos">
+          <input id="arquivos-busca" aria-label="Filtrar vídeos disponíveis" type="search" placeholder="Filtrar vídeos (ex.: nome da pasta)">
+          <button type="button" id="arquivos-todos" class="btn pequeno">Marcar visíveis</button>
+          <button type="button" id="arquivos-nenhum" class="btn pequeno">Desmarcar todos</button>
+        </div>
+        <div id="arquivos-lista" class="lista-arquivos"></div>
+        </details>
+      </fieldset>
       <div class="linha">
         <label>Tipo
           <select name="tipo">
@@ -146,16 +164,6 @@
         </div>
       </fieldset>
 
-      <fieldset class="arquivos">
-        <legend>Vídeos do PC <span id="arquivos-contagem" class="detalhe"></span></legend>
-        <p id="arquivos-aviso" class="detalhe" hidden></p>
-        <div class="linha-arquivos">
-          <input id="arquivos-busca" aria-label="Filtrar vídeos disponíveis" type="search" placeholder="Filtrar vídeos (ex.: nome da pasta)">
-          <button type="button" id="arquivos-todos" class="btn pequeno">Marcar visíveis</button>
-          <button type="button" id="arquivos-nenhum" class="btn pequeno">Desmarcar todos</button>
-        </div>
-        <div id="arquivos-lista" class="lista-arquivos"></div>
-      </fieldset>
 
       <label>Minhas anotações
         <textarea name="anotacao" maxlength="2000" rows="3" placeholder="O que achou, onde parou, quem indicou..."></textarea>

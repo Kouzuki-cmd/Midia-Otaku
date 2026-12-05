@@ -692,7 +692,7 @@ function renderizarArquivos() {
   $('#arquivos-contagem').textContent = selecionados.size ? `(${selecionados.size} selecionado(s))` : '';
 
   if (!temPastaDisponivel()) {
-    aviso.textContent = 'Nenhuma pasta de vídeos configurada. Clique em "⚙ Configurações" no topo para escolher.';
+    aviso.textContent = 'Nenhuma pasta de vídeos configurada ainda. Use os botões acima, ou escolha as pastas em "⚙ Configurações".';
     aviso.hidden = false;
   } else if (!videos.length) {
     aviso.textContent = 'Nenhum vídeo encontrado nas pastas escolhidas.';
@@ -728,12 +728,69 @@ function renderizarArquivos() {
   caixa.dataset.visiveis = JSON.stringify(visiveis);
 }
 
+// Transforma "[SubsPlease] Sousou no Frieren (1080p)" em "Sousou no Frieren".
+function tituloDoNome(nome) {
+  const limpo = nome
+    .replace(/\.[a-z0-9]{2,4}$/i, '') // extensão do arquivo
+    .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ') // [grupo], (1080p), {tags}
+    .replace(/[._]+/g, ' ')
+    .replace(/\b(1080p|720p|480p|2160p|4k|x264|x265|hevc|web-?dl|bluray|bdrip|dual audio)\b/gi, ' ')
+    .replace(/\s+-\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpo || nome;
+}
+
+// "📂 Escolher vídeos no PC" / "📁 Escolher pasta inteira": abre a janela do Windows (pelo servidor).
+async function escolherNoPc(modo) {
+  const botoes = [$('#escolher-videos'), $('#escolher-pasta')];
+  const status = $('#escolher-status');
+  for (const b of botoes) b.disabled = true;
+  status.textContent = 'Escolha na janela do Windows… (se ela não aparecer, procure na barra de tarefas)';
+  try {
+    const r = await api('POST', '/api/escolher-videos', { modo });
+    if (r.cancelado) { status.textContent = ''; return; }
+    if (!r.videos.length) {
+      status.textContent = modo === 'pasta' ? 'Nenhum vídeo nessa pasta.' : 'Nenhum vídeo entre os arquivos escolhidos.';
+      return;
+    }
+    const antes = selecionados.size;
+    for (const v of r.videos) selecionados.add(v.caminho);
+    const novos = selecionados.size - antes;
+    // Título vazio: sugere a partir do nome da pasta (ou do arquivo, se for um vídeo só).
+    if (!form.titulo.value.trim()) {
+      const nome = r.videos.length === 1 && modo === 'arquivos' ? r.videos[0].nome : r.pasta.split(/[\\/]/).filter(Boolean).pop();
+      form.titulo.value = tituloDoNome(nome ?? '');
+      if (!editandoId && r.videos.length > 1 && form.tipo.value === 'filme') {
+        form.tipo.value = 'anime';
+        atualizarCamposEpisodios();
+      }
+    }
+    for (const p of r.pastasAdicionadas ?? []) notificar(`A pasta “${p}” entrou nas suas pastas de vídeos.`);
+    status.textContent = novos
+      ? `✓ ${novos} ${novos === 1 ? 'vídeo ligado' : 'vídeos ligados'} a esta obra. É só salvar.`
+      : 'Esses vídeos já estavam ligados a esta obra.';
+    await carregarVideos();
+    if (dialogo.open) {
+      $('#arquivos-manual').open = true; // mostra os vídeos marcados (eles vêm primeiro na lista)
+      renderizarArquivos();
+    }
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    for (const b of botoes) b.disabled = false;
+  }
+}
+$('#escolher-videos').onclick = () => escolherNoPc('arquivos');
+$('#escolher-pasta').onclick = () => escolherNoPc('pasta');
+
 async function abrirFormulario(m = null, preencher = {}) {
   editandoId = m ? m.id : null;
   $('#titulo-dialogo').textContent = m ? 'Editar mídia' : 'Adicionar mídia';
   form.reset();
   erroForm.hidden = true;
   $('#arquivos-busca').value = '';
+  $('#escolher-status').textContent = '';
   const dados = { ...(m ?? {}), ...preencher };
   form.titulo.value = dados.titulo ?? '';
   if (dados.tipo) form.tipo.value = dados.tipo;
@@ -745,6 +802,7 @@ async function abrirFormulario(m = null, preencher = {}) {
   form.anotacao.value = dados.anotacao ?? '';
   $('#capa-resultados').hidden = true;
   selecionados = new Set(dados.arquivos ?? []);
+  $('#arquivos-manual').open = selecionados.size > 0;
   generosSelecionados = new Set(dados.generos ?? []);
   $('#genero-novo').value = '';
   atualizarCamposEpisodios();
@@ -1306,7 +1364,7 @@ function renderizarGaleria() {
     criarItem.onclick = () => {
       galeria.close();
       abrirFormulario(null, {
-        titulo: nomePasta,
+        titulo: tituloDoNome(nomePasta),
         tipo: itens.length > 1 ? 'anime' : 'filme',
         arquivos: itens.map((v) => v.caminho),
       });

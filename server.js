@@ -692,6 +692,107 @@ function aplicarWallpaper(arquivo) {
   });
 }
 
+// ---------- Escolher vídeos pela janela do Windows ----------
+// O navegador não revela onde um arquivo está no PC, então quem abre a janela "Abrir" do Windows
+// é o servidor (que roda no próprio PC). A pasta inicial vai por variável de ambiente.
+const SCRIPT_ESCOLHER = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+[Windows.Forms.Application]::EnableVisualStyles()
+# Janela "dona" invisível e sempre no topo: assim a janela de escolher aparece na frente do app.
+$dono = New-Object Windows.Forms.Form
+$dono.TopMost = $true
+$inicio = $env:MO_INICIO
+if ($env:MO_MODO -eq 'pasta') {
+  $janela = New-Object Windows.Forms.FolderBrowserDialog
+  $janela.Description = 'Escolha a pasta com os vídeos (as subpastas também entram)'
+  $janela.ShowNewFolderButton = $false
+  if ($inicio -and (Test-Path -LiteralPath $inicio)) { $janela.SelectedPath = $inicio }
+  if ($janela.ShowDialog($dono) -eq 'OK') { ConvertTo-Json @($janela.SelectedPath) -Compress } else { '[]' }
+} else {
+  $janela = New-Object Windows.Forms.OpenFileDialog
+  $janela.Title = 'Escolha os vídeos (Ctrl+A seleciona todos da pasta)'
+  $janela.Multiselect = $true
+  $janela.Filter = 'Vídeos|${Object.keys(MIME_VIDEO).map((e) => '*' + e).join(';')}|Todos os arquivos|*.*'
+  if ($inicio -and (Test-Path -LiteralPath $inicio)) { $janela.InitialDirectory = $inicio }
+  if ($janela.ShowDialog($dono) -eq 'OK') { ConvertTo-Json @($janela.FileNames) -Compress } else { '[]' }
+}
+$dono.Dispose()
+`;
+
+function abrirJanelaEscolher(modo, inicio) {
+  // Nos testes, ESCOLHER_SIMULAR aponta para um arquivo com a "escolha" (lista de caminhos em JSON).
+  if (process.env.ESCOLHER_SIMULAR) return Promise.resolve(JSON.parse(fs.readFileSync(process.env.ESCOLHER_SIMULAR, 'utf8')));
+  if (process.platform !== 'win32') return Promise.reject(new Error('Escolher pela janela do Windows só funciona no Windows.'));
+  return new Promise((resolve, reject) => {
+    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT_ESCOLHER], {
+      env: { ...process.env, MO_MODO: modo, MO_INICIO: inicio || '' },
+      windowsHide: true,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 30 * 60 * 1000, // a janela espera você escolher (até meia hora)
+    }, (err, saida, erro) => {
+      if (err) return reject(new Error('Não foi possível abrir a janela do Windows. ' + String(erro || err.message).trim().split('\n')[0].slice(0, 200)));
+      try {
+        const lista = JSON.parse(String(saida).replace(/^\uFEFF/, '').trim() || '[]');
+        resolve(Array.isArray(lista) ? lista : [lista]);
+      } catch { reject(new Error('A janela do Windows devolveu uma resposta inesperada.')); }
+    });
+  });
+}
+
+let escolhendo = false; // uma janela de escolher por vez
+
+async function escolherVideos(req, res) {
+  const { modo } = await lerCorpo(req);
+  if (modo !== 'arquivos' && modo !== 'pasta') throw new Error('Modo inválido.');
+  if (escolhendo) return responderJson(res, 409, { erro: 'A janela de escolher já está aberta (talvez atrás do app).' });
+  escolhendo = true;
+  let escolhidos;
+  try {
+    escolhidos = await abrirJanelaEscolher(modo, carregarConfig().ultimaEscolha);
+  } finally {
+    escolhendo = false;
+  }
+  escolhidos = escolhidos.filter((c) => typeof c === 'string' && path.isAbsolute(c)).map((c) => path.resolve(c));
+  if (!escolhidos.length) return responderJson(res, 200, { cancelado: true, videos: [] });
+
+  const encontrados = new Map();
+  let pastaBase;
+  if (modo === 'pasta') {
+    pastaBase = escolhidos[0];
+    if (!pastaExiste(pastaBase)) throw new Error('Não foi possível abrir essa pasta.');
+    await percorrer(pastaBase, async (pasta, e) => {
+      const caminho = path.join(pasta, e.name);
+      encontrados.set(caminho, { caminho, nome: e.name, pasta, tamanho: await tamanhoDe(caminho) });
+    }, { parar: () => encontrados.size >= MAX_VIDEOS });
+  } else {
+    for (const caminho of escolhidos) {
+      if (!ehVideo(caminho)) continue;
+      try { if (!fs.statSync(caminho).isFile()) continue; } catch { continue; }
+      encontrados.set(caminho, { caminho, nome: path.basename(caminho), pasta: path.dirname(caminho), tamanho: await tamanhoDe(caminho) });
+    }
+    pastaBase = path.dirname(escolhidos[0]);
+  }
+  const videos = [...encontrados.values()].sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+
+  // As pastas dos vídeos escolhidos entram nas pastas de vídeos, senão o player não pode tocá-los.
+  const config = carregarConfig();
+  const novas = modo === 'pasta' ? [pastaBase] : [...new Set(videos.map((v) => v.pasta))];
+  const faltando = videos.length ? novas.filter((p) => !dentroDasPastas(path.join(p, 'x'), config.pastas)) : [];
+  if (faltando.length) {
+    config.pastas = validarPastas([...config.pastas, ...faltando], config.pastas);
+    cacheVideos = { chave: '', quando: 0, lista: null };
+  }
+  // Na próxima vez, a janela abre perto de onde você escolheu agora.
+  config.ultimaEscolha = modo === 'pasta' ? path.dirname(pastaBase) : pastaBase;
+  gravarJson(CONFIG_FILE, config);
+
+  return responderJson(res, 200, { videos, pasta: pastaBase, pastasAdicionadas: faltando });
+}
+
 async function definirWallpaper(req, res) {
   const corpo = await lerCorpo(req);
   const arquivo = imagemDeWallpaper(corpo.caminho);
@@ -730,6 +831,8 @@ async function tratarApi(req, res, url) {
     if (partes[1] === 'definir-wallpaper' && partes.length === 2 && req.method === 'POST') return await definirWallpaper(req, res);
 
     if (partes[1] === 'miniaturas' && partes.length === 2 && req.method === 'POST') return await guardarMiniatura(req, res);
+
+    if (partes[1] === 'escolher-videos' && partes.length === 2 && req.method === 'POST') return await escolherVideos(req, res);
 
     if (partes[1] !== 'midias' || partes.length > 3) return responderJson(res, 404, { erro: 'Rota não encontrada.' });
     const id = partes[2];

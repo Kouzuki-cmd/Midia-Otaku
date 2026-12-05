@@ -15,6 +15,8 @@ const outraPasta = fs.mkdtempSync(path.join(os.tmpdir(), 'outra-teste-'));
 const procuraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'procura-teste-'));
 const wallDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wallpapers-teste-'));
 const wallSimulado = path.join(wallDir, '..', path.basename(wallDir) + '-escolhido.txt');
+const escolhaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'escolha-teste-'));
+const escolhaSimulada = path.join(escolhaDir, '..', path.basename(escolhaDir) + '-escolha.json');
 let servidor;
 
 async function req(metodo, url, corpo) {
@@ -68,6 +70,7 @@ before(async () => {
     env: {
       ...process.env, PORT: String(PORT), DATA_DIR: dataDir, VIDEOS_DIR: videosDir,
       PROCURAR_EM: procuraDir, MIN_BYTES_VIDEO: '2', WALLPAPER_SIMULAR: wallSimulado,
+      ESCOLHER_SIMULAR: escolhaSimulada,
     },
   });
   await new Promise((resolve) => servidor.stdout.once('data', resolve));
@@ -75,7 +78,7 @@ before(async () => {
 
 after(() => {
   servidor.kill();
-  for (const d of [dataDir, videosDir, outraPasta, procuraDir, wallDir, wallSimulado]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [dataDir, videosDir, outraPasta, procuraDir, wallDir, wallSimulado, escolhaDir, escolhaSimulada]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 const emVideos = (...partes) => path.join(videosDir, ...partes);
@@ -513,3 +516,39 @@ test('wallpapers: pastas, lista, imagem e definir (simulado)', async () => {
   }
   assert.strictEqual(fs.readFileSync(wallSimulado, 'utf8'), montanha);
 });
+test('escolher vídeos pela janela do Windows (simulado)', async () => {
+  const URL_E = `${RAIZ}/api/escolher-videos`;
+  const temporada = path.join(escolhaDir, '[Grupo] Meu Anime (1080p)');
+  fs.mkdirSync(path.join(temporada, 'Extras'), { recursive: true });
+  for (const n of ['Ep 10.mkv', 'Ep 2.mkv', 'Ep 1.mkv', 'Extras/Abertura.mp4']) fs.writeFileSync(path.join(temporada, n), 'xx');
+  fs.writeFileSync(path.join(temporada, 'legenda.srt'), 'x');
+  const escolher = (caminhos) => fs.writeFileSync(escolhaSimulada, JSON.stringify(caminhos));
+
+  // janela fechada sem escolher
+  escolher([]);
+  let r = await req('POST', URL_E, { modo: 'arquivos' });
+  assert.deepStrictEqual(r.corpo, { cancelado: true, videos: [] });
+
+  r = await req('POST', URL_E, { modo: 'outro' });
+  assert.strictEqual(r.status, 400);
+
+  // pasta inteira: vídeos das subpastas também, em ordem natural; a pasta entra nas pastas de vídeos
+  escolher([temporada]);
+  r = await req('POST', URL_E, { modo: 'pasta' });
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.corpo.videos.map((v) => path.relative(temporada, v.caminho)),
+    ['Ep 1.mkv', 'Ep 2.mkv', 'Ep 10.mkv', path.join('Extras', 'Abertura.mp4')]);
+  assert.strictEqual(r.corpo.pasta, temporada);
+  assert.deepStrictEqual(r.corpo.pastasAdicionadas, [temporada]);
+  let config = await req('GET', `${RAIZ}/api/config`);
+  assert.ok(config.corpo.pastas.some((p) => p.caminho === temporada));
+  // e o player já pode tocar
+  assert.strictEqual((await fetch(urlVideoEscolha(path.join(temporada, 'Ep 1.mkv')))).status, 200);
+
+  // arquivos soltos: só os vídeos que existem; pasta já conhecida não é adicionada de novo
+  escolher([path.join(temporada, 'Ep 2.mkv'), path.join(temporada, 'legenda.srt'), path.join(temporada, 'nao-existe.mkv'), 'relativo.mkv']);
+  r = await req('POST', URL_E, { modo: 'arquivos' });
+  assert.deepStrictEqual(r.corpo.videos.map((v) => v.nome), ['Ep 2.mkv']);
+  assert.deepStrictEqual(r.corpo.pastasAdicionadas, []);
+});
+const urlVideoEscolha = (c) => `${RAIZ}/video?c=${encodeURIComponent(c)}`;

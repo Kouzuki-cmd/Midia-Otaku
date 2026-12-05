@@ -4,7 +4,7 @@ App simples para organizar os **filmes, séries, animes e conteúdo adulto** que
 
 ## Funcionalidades
 
-- Adicionar, editar e remover itens
+- Adicionar, editar e remover itens, escolhendo os vídeos direto na janela do Windows
 - Tipo: filme, série, anime, hentai ou NSFW, cada um com seus gêneros sugeridos
 - Status: quero ver, assistindo, concluído ou abandonado
 - Nota de 1 a 100
@@ -33,7 +33,10 @@ App simples para organizar os **filmes, séries, animes e conteúdo adulto** que
 2. Abra a **🎞️ Galeria de vídeos** para ver tudo o que tem na pasta. Dá para assistir qualquer vídeo,
    assistir uma pasta inteira em sequência, ou clicar em **+ Criar item com a pasta**
    (ótimo para uma temporada de anime: cada vídeo vira um episódio).
-3. Ou, ao adicionar/editar um item, marque os vídeos dele na seção **Vídeos do PC**.
+3. Ou, ao adicionar/editar um item, clique em **📂 Escolher vídeos no PC** (ou **📁 Escolher pasta inteira**):
+   abre a janela normal do Windows e você escolhe os episódios direto, sem procurar numa lista.
+   Se o título estiver vazio, o app sugere um a partir do nome da pasta (sem as tags tipo [Grupo] e (1080p)),
+   e a pasta escolhida entra sozinha nas suas pastas de vídeos.
 4. No cartão do item, clique no **▶** da capa para assistir direto, ou na capa para abrir a página da obra
    e escolher o episódio. Séries e animes começam no próximo episódio que você ainda não viu; ao terminar
    um episódio, o progresso avança sozinho e o próximo começa.
