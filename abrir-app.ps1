@@ -4,7 +4,8 @@
 
 $ErrorActionPreference = 'Stop'
 $pasta = Split-Path -Parent $MyInvocation.MyCommand.Path
-$url = 'http://localhost:3000'
+# 127.0.0.1 em vez de "localhost": no Windows, "localhost" tenta antes o IPv6 e demora a responder.
+$url = 'http://127.0.0.1:3000'
 
 function Mostrar-Erro($mensagem) {
     Add-Type -AssemblyName PresentationFramework
@@ -13,7 +14,7 @@ function Mostrar-Erro($mensagem) {
 
 function Servidor-Ligado {
     try {
-        Invoke-WebRequest -Uri "$url/api/config" -UseBasicParsing -TimeoutSec 1 | Out-Null
+        Invoke-WebRequest -Uri "$url/api/config" -UseBasicParsing -TimeoutSec 2 | Out-Null
         return $true
     } catch {
         return $false
