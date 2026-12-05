@@ -1,5 +1,5 @@
 {
-  "name": "app-midia-perigosa",
+  "name": "midia-otaku",
   "version": "1.0.0",
   "description": "App simples para gerenciar filmes, séries e animes",
   "main": "server.js",

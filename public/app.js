@@ -1,4 +1,4 @@
-// Interface do App Mídia Perigosa (JavaScript puro, sem frameworks).
+// Interface do App Mídia Otaku (JavaScript puro, sem frameworks).
 
 const NOMES_TIPO = { filme: 'Filme', serie: 'Série', anime: 'Anime', hentai: 'Hentai' };
 

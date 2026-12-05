@@ -1,4 +1,4 @@
-// Servidor simples do App Mídia Perigosa.
+// Servidor simples do App Mídia Otaku.
 // Usa apenas módulos nativos do Node (sem dependências).
 // Os dados ficam salvos em data/midias.json e as configurações em data/config.json.
 // Os vídeos são lidos de uma pasta do seu PC escolhida no app (padrão: sua pasta "Vídeos").
@@ -399,6 +399,6 @@ servidor.on('error', (err) => {
 migrarEscalaNota();
 
 servidor.listen(PORT, '127.0.0.1', () => {
-  console.log(`App Mídia Perigosa rodando em http://localhost:${PORT}`);
+  console.log(`App Mídia Otaku rodando em http://localhost:${PORT}`);
   console.log('Para parar, pressione Ctrl+C ou feche esta janela.');
 });

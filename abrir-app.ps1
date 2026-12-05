@@ -1,4 +1,4 @@
-# Abre o Midia Perigosa como um aplicativo (janela propria, sem a janela preta do servidor).
+# Abre o Midia Otaku como um aplicativo (janela propria, sem a janela preta do servidor).
 # Usado pelo atalho da Area de Trabalho. Liga o servidor escondido se ele ainda nao estiver
 # rodando; o servidor desliga sozinho alguns minutos depois que a janela do app for fechada.
 
@@ -9,7 +9,7 @@ $url = 'http://127.0.0.1:3000'
 
 function Mostrar-Erro($mensagem) {
     Add-Type -AssemblyName PresentationFramework
-    [System.Windows.MessageBox]::Show($mensagem, 'Midia Perigosa', 'OK', 'Error') | Out-Null
+    [System.Windows.MessageBox]::Show($mensagem, 'Midia Otaku', 'OK', 'Error') | Out-Null
 }
 
 function Servidor-Ligado {

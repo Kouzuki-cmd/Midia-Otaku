@@ -1,4 +1,4 @@
-# 🎬 Mídia Perigosa
+# 🎬 Mídia Otaku
 
 App simples para organizar os **filmes, séries e animes** que você quer ver, está vendo ou já viu.
 
@@ -42,7 +42,7 @@ Não precisa instalar mais nada: o app não usa bibliotecas externas, então **n
 
 ### Como um aplicativo (recomendado)
 
-Use o atalho **Mídia Perigosa** na Área de Trabalho. O app abre numa janela própria
+Use o atalho **Mídia Otaku** na Área de Trabalho. O app abre numa janela própria
 (sem barra de endereço e sem a janela preta), com ícone na barra de tarefas.
 Quando você fecha a janela, o app se desliga sozinho depois de alguns minutos.
 
