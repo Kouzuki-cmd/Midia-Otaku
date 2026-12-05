@@ -408,9 +408,9 @@ function renderizar() {
   contador.textContent = itens.length + ' de ' + total + (total === 1 ? ' item' : ' itens');
   $('#estado-vazio').hidden = itens.length > 0;
   vazio.textContent = total ? 'Nenhuma mídia corresponde aos filtros.'
-    : midias.length ? 'O hentai está escondido. Clique em "🔞 Mostrar hentai" para ver de novo.' : 'Sua biblioteca está vazia.';
+    : 'Sua biblioteca está vazia.';
   const acao = $('#acao-vazio');
-  acao.textContent = total ? 'Limpar filtros' : midias.length ? '🔞 Mostrar hentai' : 'Adicionar primeira mídia';
+  acao.textContent = total ? 'Limpar filtros' : 'Adicionar mídia';
   acao.disabled = !midias.length && offline;
   renderizarPainel();
   if (indiceBotao >= 0 && !document.querySelector('dialog[open]')) {
@@ -840,7 +840,6 @@ function renderizarGaleria() {
   $('#galeria-pasta').textContent = temPastaDisponivel()
     ? `${disponiveis.length} vídeo(s) em ${pastas.length} ${pastas.length === 1 ? 'pasta' : 'pastas'}`
       + (desligadas ? ` · ${desligadas} pasta(s) não encontrada(s), talvez num HD desligado` : '')
-      + (disponiveis.length < videos.length ? ' · hentai escondido' : '')
     : 'Nenhuma pasta de vídeos configurada. Clique em "⚙ Configurações" no topo para escolher.';
 
   const termo = normalizar($('#galeria-busca').value.trim());
@@ -1300,14 +1299,10 @@ dialogoConfig.addEventListener('close', async () => {
   if (galeria.open) renderizarGaleria();
 });
 
-// ---------- Botão de esconder / mostrar hentai ----------
+// ---------- Mostrar / esconder hentai (opção nas Configurações) ----------
 
 function atualizarBotaoHentai() {
   const mostrar = mostrandoHentai();
-  const botao = $('#btn-hentai');
-  botao.textContent = mostrar ? '🔞 Esconder hentai' : '🔞 Mostrar hentai';
-  botao.setAttribute('aria-pressed', String(!mostrar));
-  botao.title = mostrar ? 'Esconder tudo que for hentai' : 'Voltar a mostrar o hentai';
   // Some também das opções de tipo (filtro e formulário).
   for (const opcao of document.querySelectorAll('#filtro-tipo option[value="hentai"], #formulario select[name="tipo"] option[value="hentai"]')) {
     opcao.hidden = !mostrar;
@@ -1337,7 +1332,6 @@ function atualizarTudoHentai() {
   if (dialogoPlaylists.open) renderizarPlaylists();
 }
 
-$('#btn-hentai').onclick = () => mudarMostrarHentai(!mostrandoHentai());
 
 // ---------- Eventos ----------
 
@@ -1389,7 +1383,7 @@ aplicarVisualizacao();
 ordem.addEventListener('change', renderizar);
 
 $('#acao-vazio').onclick = () => {
-  if (midias.length && !midiasVisiveis().length) return mudarMostrarHentai(true);
+  if (midias.length && !midiasVisiveis().length) return abrirFormulario();
   if (!midias.length) {
     if (!$('#btn-adicionar').disabled) abrirFormulario();
     return;

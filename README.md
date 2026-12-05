@@ -34,7 +34,10 @@ Os vídeos **não são copiados nem movidos**: o app só lê os arquivos onde el
 Remover um item do app não apaga nenhum vídeo.
 
 ## Esconder o hentai
- botão **🔞 Esconder hentai** no menu (ou a opção em **⚙ Configurações**) esconde da Biblioteca, Galeria e das playlists os itens do tipo Hentai, os vídeos ligados a eles e os vídeos em pastas "hentai" no nome. Clique em **🔞 Mostrar hentai** para ver tudo de novo. Nada é apagado.
+
+Em **⚙ Configurações**, desmarque **Mostrar hentai no app**: somem da Biblioteca, da Galeria e das
+playlists os itens do tipo Hentai, os vídeos ligados a eles e os vídeos em pastas com "hentai" no nome.
+Marque de novo para ver tudo. Nada é apagado.
 
 ## Requisitos
 

@@ -230,4 +230,3 @@ dialog .notificacoes { position: sticky; bottom: 0; margin-left: auto; }
 .config-adicionar label { margin-bottom: 0; flex: 1 1 260px; }
 label.config-opcao { display: flex; flex-direction: row; align-items: center; gap: 8px; flex: 1; margin: 0; cursor: pointer; }
 label.config-opcao input { width: 18px; height: 18px; }
-#btn-hentai[aria-pressed="true"] { border-color: var(--destaque); }
