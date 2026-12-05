@@ -98,11 +98,18 @@ const carregar = () => lerJson(DATA_FILE, []);
 const salvar = (itens) => gravarJson(DATA_FILE, itens);
 // Uma playlist tem "itens": obras da Biblioteca ({ tipo: 'obra', id }) ou vídeos avulsos
 // ({ tipo: 'video', caminho }). As playlists antigas só tinham "videos" e são convertidas ao ler.
-const carregarPlaylists = () => lerJson(PLAYLISTS_FILE, []).map((p) => {
-  if (Array.isArray(p.itens)) return p;
-  const { videos = [], ...resto } = p;
-  return { ...resto, itens: videos.map((caminho) => ({ tipo: 'video', caminho })) };
-});
+// A "Minha lista" sempre existe, vem primeiro e não pode ser renomeada nem excluída.
+const MINHA_LISTA = 'minha-lista';
+function carregarPlaylists() {
+  const playlists = lerJson(PLAYLISTS_FILE, []).map((p) => {
+    if (Array.isArray(p.itens)) return p;
+    const { videos = [], ...resto } = p;
+    return { ...resto, itens: videos.map((caminho) => ({ tipo: 'video', caminho })) };
+  });
+  const i = playlists.findIndex((p) => p.id === MINHA_LISTA);
+  const minha = i === -1 ? { id: MINHA_LISTA, itens: [] } : playlists.splice(i, 1)[0];
+  return [{ ...minha, nome: 'Minha lista', fixa: true }, ...playlists];
+}
 const salvarPlaylists = (playlists) => gravarJson(PLAYLISTS_FILE, playlists);
 
 function carregarConfig() {
@@ -128,7 +135,7 @@ function migrarPastas() {
     salvar(itens);
   }
   const playlists = carregarPlaylists();
-  if (playlists.length) {
+  if (playlists.some((p) => p.itens.length)) {
     for (const p of playlists) {
       for (const item of p.itens) if (item.tipo === 'video') item.caminho = completo(item.caminho);
     }
@@ -594,12 +601,16 @@ async function tratarPlaylists(req, res, id) {
   if (req.method === 'GET') return responderJson(res, 200, playlists[indice]);
 
   if (req.method === 'PUT') {
-    playlists[indice] = { ...playlists[indice], ...validarPlaylist(await lerCorpo(req)), atualizadoEm: new Date().toISOString() };
+    const fixa = playlists[indice].fixa;
+    const dados = await lerCorpo(req);
+    const validada = validarPlaylist(fixa ? { ...dados, nome: 'Minha lista' } : dados);
+    playlists[indice] = { ...playlists[indice], ...validada, atualizadoEm: new Date().toISOString() };
     salvarPlaylists(playlists);
     return responderJson(res, 200, playlists[indice]);
   }
 
   if (req.method === 'DELETE') {
+    if (playlists[indice].fixa) return responderJson(res, 400, { erro: 'A "Minha lista" não pode ser excluída.' });
     playlists.splice(indice, 1);
     salvarPlaylists(playlists);
     res.writeHead(204); return res.end();

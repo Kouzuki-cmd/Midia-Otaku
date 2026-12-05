@@ -219,30 +219,44 @@
       <h2 id="playlists-titulo">Playlists</h2>
       <button type="button" id="playlists-fechar" class="btn">Fechar ✕</button>
     </div>
-    <div class="playlists-corpo">
-      <div class="playlists-lateral">
-        <button type="button" id="playlist-nova" class="btn primario">＋ Nova playlist</button>
-        <ul id="playlists-lista" class="playlists-lista"></ul>
-      </div>
-      <div id="playlist-detalhe" class="playlist-detalhe">
-        <p id="playlist-vazia" class="vazio">Crie uma playlist ou escolha uma na lista.</p>
-        <div id="playlist-editor" hidden>
-          <div class="linha">
-            <input id="playlist-nome" aria-label="Nome da playlist" maxlength="100">
-            <button type="button" id="playlist-tocar" class="btn primario">▶ Tocar</button>
-            <button type="button" id="playlist-excluir" class="btn perigo">Excluir</button>
-          </div>
+    <!-- Tela inicial: um cartão grande por playlist -->
+    <div id="playlists-inicio">
+      <div id="playlists-grade" class="playlists-grade"></div>
+    </div>
+    <!-- Página de uma playlist -->
+    <div id="playlist-pagina" hidden>
+      <button type="button" id="playlist-voltar" class="btn pequeno">← Todas as playlists</button>
+      <div class="playlist-cabecalho">
+        <div id="playlist-fundo" class="playlist-fundo" aria-hidden="true"></div>
+        <div id="playlist-mosaico" class="mosaico grande" aria-hidden="true"></div>
+        <div class="playlist-info">
+          <span class="detalhe">Playlist</span>
+          <input id="playlist-nome" class="playlist-nome" aria-label="Nome da playlist" maxlength="100">
           <p id="playlist-resumo" class="detalhe"></p>
-          <ol id="playlist-videos" class="playlist-videos"></ol>
-          <h3 class="subtitulo">Adicionar obras</h3>
-          <input id="playlist-busca" type="search" class="largura-total" aria-label="Buscar obras para adicionar" placeholder="Buscar obra...">
-          <ul id="playlist-obras" class="playlist-disponiveis"></ul>
-          <details class="avulsos">
-            <summary>Adicionar um vídeo avulso (que não é de nenhuma obra)</summary>
-            <ul id="playlist-disponiveis" class="playlist-disponiveis"></ul>
-          </details>
+          <div class="playlist-acoes">
+            <button type="button" id="playlist-tocar" class="btn primario">▶ Tocar</button>
+            <button type="button" id="playlist-aleatorio" class="btn">🔀 Aleatório</button>
+            <button type="button" id="playlist-adicionar-btn" class="btn" aria-expanded="false" aria-controls="playlist-adicionar">＋ Adicionar obras</button>
+            <div class="menu-mais">
+              <button type="button" id="playlist-mais" class="btn" aria-haspopup="menu" aria-expanded="false" aria-label="Mais opções da playlist">⋯</button>
+              <div id="playlist-menu" class="menu-lista" role="menu" hidden>
+                <button type="button" id="playlist-renomear" role="menuitem">✏️ Renomear</button>
+                <button type="button" id="playlist-excluir" role="menuitem" class="perigo">🗑️ Excluir playlist</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+      <section id="playlist-adicionar" class="playlist-adicionar" hidden>
+        <input id="playlist-busca" type="search" class="largura-total" aria-label="Buscar obras para adicionar" placeholder="Buscar obra da Biblioteca...">
+        <div id="playlist-obras" class="grade-adicionar"></div>
+        <details class="avulsos">
+          <summary>Adicionar um vídeo avulso (que não é de nenhuma obra)</summary>
+          <ul id="playlist-disponiveis" class="playlist-disponiveis"></ul>
+        </details>
+      </section>
+      <p class="detalhe dica-arrastar">Arraste as linhas para mudar a ordem (ou use Alt + ↑/↓).</p>
+      <ol id="playlist-videos" class="playlist-videos"></ol>
     </div>
   </dialog>
 

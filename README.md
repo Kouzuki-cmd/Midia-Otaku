@@ -20,6 +20,8 @@ App simples para organizar os **filmes, séries, animes e conteúdo adulto** que
   (conta o que for assistido pelo app)
 - **Assistir os vídeos baixados no seu PC direto no app** (galeria com miniaturas e player com
   **pular abertura**, **modo cinema** e atalhos de teclado; aperte **?** para ver os atalhos)
+- **Playlists no estilo streaming**: capa em mosaico, **Minha lista** (um clique em **＋ Lista** no cartão
+  ou na página da obra), tocar em ordem ou no **🔀 Aleatório**, e arrastar para mudar a ordem
 - Dados salvos no seu computador (arquivo `data/midias.json`)
 
 ## Assistir vídeos do seu PC

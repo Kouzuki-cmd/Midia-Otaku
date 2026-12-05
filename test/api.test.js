@@ -179,9 +179,20 @@ test('tipo hentai e gêneros', async () => {
 test('playlists: criar, listar, editar, excluir', async () => {
   const URL_P = `${RAIZ}/api/playlists`;
   let r = await req('GET', URL_P);
-  assert.deepStrictEqual(r.corpo, []);
+  const minhaVazia = { id: 'minha-lista', itens: [], nome: 'Minha lista', fixa: true };
+  assert.deepStrictEqual(r.corpo, [minhaVazia]);
 
   const obra = (id) => ({ tipo: 'obra', id });
+
+  // "Minha lista": sempre existe, não muda de nome e não pode ser excluída
+  r = await req('PUT', `${URL_P}/minha-lista`, { nome: 'Outro nome', itens: [obra('o9')] });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.corpo.nome, 'Minha lista');
+  assert.deepStrictEqual(r.corpo.itens, [obra('o9')]);
+  r = await req('DELETE', `${URL_P}/minha-lista`);
+  assert.strictEqual(r.status, 400);
+  r = await req('PUT', `${URL_P}/minha-lista`, { nome: 'Minha lista', itens: [] });
+  assert.strictEqual(r.status, 200);
   const video = (caminho) => ({ tipo: 'video', caminho });
 
   // formato antigo (só vídeos) ainda é aceito e vira itens do tipo vídeo
@@ -199,7 +210,8 @@ test('playlists: criar, listar, editar, excluir', async () => {
   assert.deepStrictEqual(r.corpo.itens, [obra('o2'), video('a.mp4'), obra('o1'), obra('o3')]);
 
   const salvo = JSON.parse(fs.readFileSync(path.join(dataDir, 'playlists.json'), 'utf8'));
-  assert.strictEqual(salvo[0].nome, 'Top');
+  assert.strictEqual(salvo[0].nome, 'Minha lista');
+  assert.strictEqual(salvo[1].nome, 'Top');
 
   for (const corpo of [{ nome: '' }, { nome: 'x'.repeat(101) }, { nome: 'ok', videos: 'x' }, { nome: 'ok', videos: [5] },
     { nome: 'ok', itens: 'x' }, { nome: 'ok', itens: [{ tipo: 'obra' }] }, { nome: 'ok', itens: [{ tipo: 'outro', id: 'a' }] }]) {
@@ -219,7 +231,7 @@ test('playlists: criar, listar, editar, excluir', async () => {
   r = await req('DELETE', `${URL_P}/${id}`);
   assert.strictEqual(r.status, 404);
   r = await req('GET', URL_P);
-  assert.deepStrictEqual(r.corpo, []);
+  assert.deepStrictEqual(r.corpo.map((p) => p.id), ['minha-lista']);
 });
 
 test('item inexistente retorna 404', async () => {

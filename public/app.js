@@ -382,11 +382,15 @@ function criarCartao(m) {
     };
     botoes.append(mais);
   }
-  const paraPlaylist = criar('button', 'btn pequeno', '≡ Playlist');
-  paraPlaylist.title = 'Adicionar à playlist';
-  paraPlaylist.setAttribute('aria-label', 'Adicionar ' + m.titulo + ' à playlist');
+  const lista = botaoMinhaLista(m, 'btn pequeno');
+  lista.textContent = naMinhaLista(m) ? '✓ Lista' : '＋ Lista';
+  lista.setAttribute('aria-label', (naMinhaLista(m) ? 'Tirar ' : 'Pôr ') + m.titulo + (naMinhaLista(m) ? ' da Minha lista' : ' na Minha lista'));
+  lista.dataset.foco = 'lista:' + m.id;
+  const paraPlaylist = criar('button', 'btn pequeno', '≡');
+  paraPlaylist.title = 'Adicionar a outra playlist';
+  paraPlaylist.setAttribute('aria-label', 'Adicionar ' + m.titulo + ' a uma playlist');
   paraPlaylist.onclick = () => abrirAdicionarPlaylist([itemObra(m)], m.titulo);
-  botoes.append(paraPlaylist);
+  botoes.append(lista, paraPlaylist);
   const editar = criar('button', 'btn pequeno', 'Editar');
   editar.onclick = () => abrirFormulario(m);
   const remover = criar('button', 'btn pequeno perigo', 'Remover');
@@ -795,8 +799,9 @@ async function salvarFormulario(evento) {
 }
 
 // Diálogo de confirmação reutilizável. Retorna true se a pessoa confirmar.
-async function confirmar({ titulo, texto, detalhe }) {
+async function confirmar({ titulo, texto, detalhe, botao = 'Remover' }) {
   const confirmacao = $('#confirmacao');
+  confirmacao.querySelector('button[value="remover"]').textContent = botao;
   $('#titulo-confirmacao').textContent = titulo;
   $('#texto-confirmacao').textContent = texto;
   $('#detalhe-confirmacao').textContent = detalhe;
@@ -1406,25 +1411,6 @@ async function criarPlaylist(nome, itensIniciais = []) {
   return nova;
 }
 
-function nomeNovaPlaylist() {
-  let n = playlists.length + 1;
-  while (playlists.some((p) => p.nome === 'Playlist ' + n)) n++;
-  return 'Playlist ' + n;
-}
-
-function renderizarListaPlaylists() {
-  const ul = $('#playlists-lista');
-  ul.replaceChildren(...playlists.map((p) => {
-    const li = criar('li');
-    const botao = criar('button', 'btn');
-    botao.append(criar('span', '', p.nome), criar('span', 'detalhe', String(itensVisiveis(p).length)));
-    if (p.id === playlistAtualId) botao.setAttribute('aria-current', 'true');
-    botao.onclick = () => { playlistAtualId = p.id; renderizarPlaylists(); };
-    li.append(botao);
-    return li;
-  }));
-}
-
 function miniCapa(m) {
   const capa = criar('span', 'mini-capa');
   capa.dataset.tipo = m?.tipo ?? '';
@@ -1449,75 +1435,270 @@ function textoEpisodios(m) {
   return `${n} ${n === 1 ? 'episódio' : 'episódios'}`;
 }
 
+function nomeNovaPlaylist() {
+  let n = playlists.length;
+  while (playlists.some((p) => p.nome === 'Playlist ' + n)) n++;
+  return 'Playlist ' + n;
+}
+
+const minhaLista = () => playlists.find((p) => p.fixa);
+const naMinhaLista = (m) => Boolean(minhaLista()?.itens.some((i) => i.tipo === 'obra' && i.id === m.id));
+
+// "＋ Minha lista" / "✓ Na minha lista": um clique põe ou tira a obra da lista fixa.
+async function alternarMinhaLista(m) {
+  if (!minhaLista()) {
+    try { await carregarPlaylists(); } catch (err) { notificar(err.message); return; }
+  }
+  const p = minhaLista();
+  if (!p) return;
+  const tinha = naMinhaLista(m);
+  const naObra = dialogoObra.contains(document.activeElement);
+  await alterarItensPlaylist(p, (itens) => (tinha
+    ? itens.filter((i) => !(i.tipo === 'obra' && i.id === m.id))
+    : [...itens, itemObra(m)]));
+  if (naObra && dialogoObra.open) $('#obra-botoes [data-foco="obra-lista"]')?.focus();
+  notificar(tinha ? `“${m.titulo}” saiu da Minha lista.` : `“${m.titulo}” entrou na Minha lista.`);
+}
+
+function botaoMinhaLista(m, classe) {
+  const esta = naMinhaLista(m);
+  const botao = criar('button', classe + (esta ? ' na-lista' : ''), esta ? '✓ Na minha lista' : '＋ Minha lista');
+  botao.setAttribute('aria-pressed', String(esta));
+  botao.title = esta ? 'Tirar da Minha lista' : 'Pôr na Minha lista';
+  botao.onclick = () => alternarMinhaLista(m);
+  return botao;
+}
+
+// Capa da playlist: as capas de até 4 obras dela, como nos apps de streaming.
+function criarMosaico(p, classe = 'mosaico') {
+  const mosaico = criar('div', classe);
+  mosaico.setAttribute('aria-hidden', 'true');
+  const capas = itensVisiveis(p).map(obraDoItem).filter((m) => m?.capaUrl).map((m) => m.capaUrl);
+  const usadas = capas.length >= 4 ? capas.slice(0, 4) : capas.slice(0, 1);
+  mosaico.dataset.n = String(usadas.length);
+  if (!usadas.length) mosaico.append(criar('span', 'mosaico-icone', p.fixa ? '★' : '≡'));
+  for (const url of usadas) mosaico.append(imagemCapa(url));
+  return mosaico;
+}
+
+// Soma a duração conhecida dos vídeos (as que o app já mediu ao tocar ou ao fazer as miniaturas).
+function duracaoPlaylist(p) {
+  let total = 0;
+  for (const item of itensVisiveis(p)) {
+    const caminhos = item.tipo === 'video' ? [item.caminho] : obraDoItem(item)?.arquivos ?? [];
+    for (const c of caminhos) total += Number(ler('duracao:' + c)) || 0;
+  }
+  return total;
+}
+
+function resumoPlaylist(p) {
+  const n = itensVisiveis(p).length;
+  if (!n) return 'Vazia';
+  const duracao = duracaoPlaylist(p);
+  return contarItens(n) + (duracao >= 60 ? ' · ' + formatarHoras(duracao) : '');
+}
+
+function textoProgressoObra(m) {
+  if (m.tipo === 'filme') return m.status === 'concluido' ? '✓ Assistido' : m.arquivos?.length ? 'Filme' : 'Filme · sem vídeo ligado';
+  const total = m.totalEpisodios ?? ((m.arquivos ?? []).length || '?');
+  const vistos = m.episodioAtual ?? 0;
+  if (m.status === 'concluido' || (m.totalEpisodios && vistos >= m.totalEpisodios)) return `✓ Concluído · ${total} episódios`;
+  return `ep. ${vistos} de ${total}`;
+}
+
+// Tela inicial: um cartão grande por playlist (a "Minha lista" sempre primeiro).
+function renderizarGradePlaylists() {
+  const cartoes = playlists.map((p) => {
+    const cartao = criar('article', 'playlist-cartao' + (p.fixa ? ' fixa' : ''));
+    const capa = criar('div', 'playlist-capa');
+    capa.append(criarMosaico(p));
+    const abrir = criar('button', 'pl-abrir');
+    abrir.setAttribute('aria-label', 'Abrir a playlist ' + p.nome);
+    abrir.onclick = () => abrirPaginaPlaylist(p.id);
+    capa.append(abrir);
+    if (itensVisiveis(p).some(podeTocar)) {
+      const play = criar('button', 'pl-tocar', '▶');
+      play.setAttribute('aria-label', 'Tocar a playlist ' + p.nome);
+      play.title = 'Tocar';
+      play.onclick = () => tocarPlaylist(p);
+      capa.append(play);
+    }
+    const nome = criar('button', 'titulo-link pl-nome', p.nome);
+    nome.onclick = () => abrirPaginaPlaylist(p.id);
+    cartao.append(capa, nome, criar('span', 'detalhe', resumoPlaylist(p)));
+    return cartao;
+  });
+  const nova = criar('button', 'playlist-cartao nova');
+  nova.dataset.foco = 'playlist-nova';
+  nova.append(criar('span', 'playlist-capa nova-capa', '＋'), criar('span', 'pl-nome', 'Nova playlist'));
+  nova.onclick = criarNovaPlaylist;
+  $('#playlists-grade').replaceChildren(...cartoes, nova);
+}
+
+function abrirPaginaPlaylist(id) {
+  playlistAtualId = id;
+  fecharMenuPlaylist();
+  $('#playlist-adicionar').hidden = true;
+  $('#playlist-adicionar-btn').setAttribute('aria-expanded', 'false');
+  $('#playlist-busca').value = '';
+  renderizarPlaylists();
+  dialogoPlaylists.scrollTop = 0;
+  $('#playlist-tocar').focus();
+}
+
+function voltarParaPlaylists() {
+  const id = playlistAtualId;
+  playlistAtualId = null;
+  fecharMenuPlaylist();
+  renderizarPlaylists();
+  const abrir = [...$('#playlists-grade').querySelectorAll('.pl-abrir')][playlists.findIndex((p) => p.id === id)];
+  (abrir ?? $('#playlists-grade').querySelector('button'))?.focus();
+}
+
+let arrastando = null; // chave do item que está sendo arrastado
+
 function renderizarPlaylistAtual() {
   const p = playlists.find((x) => x.id === playlistAtualId);
-  $('#playlist-vazia').hidden = Boolean(p);
-  $('#playlist-editor').hidden = !p;
+  $('#playlists-inicio').hidden = Boolean(p);
+  $('#playlist-pagina').hidden = !p;
   if (!p) return;
+
+  $('#playlist-mosaico').replaceWith(Object.assign(criarMosaico(p, 'mosaico grande'), { id: 'playlist-mosaico' }));
+  const primeiraCapa = itensVisiveis(p).map(obraDoItem).find((m) => m?.capaUrl)?.capaUrl;
+  $('#playlist-fundo').replaceChildren(...(primeiraCapa ? [imagemCapa(primeiraCapa)] : []));
 
   const nome = $('#playlist-nome');
   if (document.activeElement !== nome) nome.value = p.nome;
+  nome.readOnly = Boolean(p.fixa);
+  $('#playlist-mais').parentElement.hidden = Boolean(p.fixa);
   const existentes = new Set(videos.map((v) => v.caminho));
   const visiveis = itensVisiveis(p);
-  $('#playlist-resumo').textContent = visiveis.length
-    ? contarItens(visiveis.length)
-    : 'Playlist vazia. Adicione obras abaixo ou pelo botão "≡" no cartão de uma obra na Biblioteca.';
-  $('#playlist-tocar').disabled = !visiveis.some(podeTocar);
+  $('#playlist-resumo').textContent = visiveis.length ? resumoPlaylist(p)
+    : p.fixa ? 'Vazia. Use o botão "＋ Minha lista" nas obras da Biblioteca, ou "＋ Adicionar obras" aqui.'
+      : 'Vazia. Clique em "＋ Adicionar obras" para escolher o que entra nela.';
+  const tocaveis = visiveis.filter(podeTocar).length;
+  $('#playlist-tocar').disabled = !tocaveis;
+  $('#playlist-aleatorio').disabled = tocaveis < 2;
+  document.querySelector('.dica-arrastar').hidden = visiveis.length < 2;
 
-  // Itens da playlist, com tocar, mover para cima/baixo e tirar.
+  // Itens da playlist: arraste para mudar a ordem; tocar e tirar aparecem ao passar o mouse.
   $('#playlist-videos').replaceChildren(...p.itens.map((item, i) => {
-    if (!itemVisivel(item)) return null; // hentai escondido
+    if (!itemVisivel(item)) return null; // conteúdo adulto escondido
     const m = obraDoItem(item);
-    const li = criar('li');
-    const nomeItem = criar('span', 'nome-video');
-    if (item.tipo === 'obra') {
-      nomeItem.append(criar('strong', '', m ? m.titulo : 'Obra removida da Biblioteca'));
-      if (m) nomeItem.append(criar('span', 'detalhe', ' · ' + textoEpisodios(m)));
+    const chave = chaveItem(item);
+    const titulo = m?.titulo ?? (item.tipo === 'video' ? nomeArquivo(item.caminho) : 'Obra removida da Biblioteca');
+    const li = criar('li', 'playlist-linha');
+    li.dataset.chave = chave;
+    if (m) li.dataset.tipo = m.tipo;
+    li.draggable = true;
+    li.tabIndex = 0;
+    li.setAttribute('aria-label', `${titulo}, posição ${i + 1}. Alt + seta para cima ou para baixo muda a ordem.`);
+
+    const textos = criar('span', 'linha-textos');
+    if (m) {
+      const link = criar('button', 'titulo-link', titulo);
+      link.onclick = () => abrirObra(m);
+      textos.append(link, criar('span', 'detalhe', textoProgressoObra(m)));
+    } else if (item.tipo === 'video') {
+      const nomeVideo = criar('strong', '', titulo);
+      nomeVideo.title = item.caminho;
+      textos.append(nomeVideo, criar('span', existentes.has(item.caminho) ? 'detalhe' : 'erro detalhe',
+        existentes.has(item.caminho) ? 'vídeo avulso' : 'vídeo avulso · não encontrado'));
     } else {
-      nomeItem.append(criar('span', '', nomeArquivo(item.caminho)), criar('span', 'detalhe', ' · vídeo avulso'));
-      nomeItem.title = item.caminho;
-      if (!existentes.has(item.caminho)) nomeItem.append(criar('span', 'erro detalhe', ' (não encontrado)'));
+      textos.append(criar('strong', '', titulo));
     }
-    const titulo = m?.titulo ?? (item.tipo === 'video' ? nomeArquivo(item.caminho) : 'obra');
+
     const tocarDaqui = criar('button', 'btn pequeno', '▶');
     tocarDaqui.setAttribute('aria-label', 'Tocar a partir de ' + titulo);
+    tocarDaqui.title = 'Tocar a partir daqui';
     tocarDaqui.disabled = !podeTocar(item);
     tocarDaqui.onclick = () => tocarPlaylist(p, i);
-    const subir = criar('button', 'btn pequeno', '↑');
-    subir.setAttribute('aria-label', 'Mover ' + titulo + ' para cima');
-    subir.disabled = i === 0;
-    subir.onclick = () => moverNaPlaylist(p, item, -1);
-    const descer = criar('button', 'btn pequeno', '↓');
-    descer.setAttribute('aria-label', 'Mover ' + titulo + ' para baixo');
-    descer.disabled = i === p.itens.length - 1;
-    descer.onclick = () => moverNaPlaylist(p, item, 1);
     const tirar = criar('button', 'btn pequeno perigo', '✕');
     tirar.setAttribute('aria-label', 'Tirar ' + titulo + ' da playlist');
-    tirar.onclick = () => alterarItensPlaylist(p, (itens) => itens.filter((x) => chaveItem(x) !== chaveItem(item)));
-    li.append(criar('span', 'numero', String(i + 1)), tocarDaqui, miniCapa(m), nomeItem, subir, descer, tirar);
+    tirar.title = 'Tirar da playlist';
+    tirar.onclick = () => alterarItensPlaylist(p, (itens) => itens.filter((x) => chaveItem(x) !== chave));
+    const acoes = criar('span', 'linha-acoes');
+    acoes.append(tocarDaqui, tirar);
+
+    const alca = criar('span', 'alca', '⠿');
+    alca.setAttribute('aria-hidden', 'true');
+    li.append(alca, criar('span', 'numero', String(i + 1)), miniCapa(m), textos, acoes);
+
+    li.addEventListener('keydown', (evento) => {
+      if (evento.target !== li || !evento.altKey || !['ArrowUp', 'ArrowDown'].includes(evento.key)) return;
+      evento.preventDefault();
+      moverNaPlaylist(p, item, evento.key === 'ArrowUp' ? -1 : 1);
+    });
+    li.addEventListener('dragstart', (evento) => {
+      arrastando = chave;
+      evento.dataTransfer.effectAllowed = 'move';
+      evento.dataTransfer.setData('text/plain', titulo);
+      li.classList.add('arrastando');
+    });
+    li.addEventListener('dragend', () => {
+      arrastando = null;
+      li.classList.remove('arrastando');
+      for (const x of document.querySelectorAll('.playlist-linha.antes, .playlist-linha.depois')) x.classList.remove('antes', 'depois');
+    });
+    li.addEventListener('dragover', (evento) => {
+      if (!arrastando || arrastando === chave) return;
+      evento.preventDefault();
+      const caixa = li.getBoundingClientRect();
+      const depois = evento.clientY > caixa.top + caixa.height / 2;
+      li.classList.toggle('depois', depois);
+      li.classList.toggle('antes', !depois);
+    });
+    li.addEventListener('dragleave', () => li.classList.remove('antes', 'depois'));
+    li.addEventListener('drop', (evento) => {
+      if (!arrastando || arrastando === chave) return;
+      evento.preventDefault();
+      const depois = li.classList.contains('depois');
+      li.classList.remove('antes', 'depois');
+      const movido = arrastando;
+      alterarItensPlaylist(p, (lista) => {
+        const de = lista.findIndex((x) => chaveItem(x) === movido);
+        if (de === -1) return lista;
+        const [tirado] = lista.splice(de, 1);
+        let para = lista.findIndex((x) => chaveItem(x) === chave);
+        if (para === -1) return [...lista, tirado];
+        if (depois) para++;
+        lista.splice(para, 0, tirado);
+        return lista;
+      });
+    });
     return li;
   }).filter(Boolean));
 
+  if (!$('#playlist-adicionar').hidden) renderizarAdicionarObras(p);
+}
+
+// "＋ Adicionar obras": as capas da Biblioteca numa grade; clicar põe ou tira da playlist.
+function renderizarAdicionarObras(p) {
   const termo = normalizar($('#playlist-busca').value.trim());
   const naPlaylist = new Set(p.itens.map(chaveItem));
-
-  // Obras da Biblioteca que ainda não estão na playlist.
   const obras = midiasVisiveis()
-    .filter((m) => !naPlaylist.has(chaveItem(itemObra(m))) && (!termo || normalizar(m.titulo).includes(termo)))
+    .filter((m) => !termo || normalizar(m.titulo).includes(termo))
     .sort((a, b) => ordemNatural(a.titulo, b.titulo));
-  $('#playlist-obras').replaceChildren(...obras.map((m) => {
-    const li = criar('li');
-    const adicionar = criar('button', 'btn pequeno', '＋');
-    adicionar.setAttribute('aria-label', `Adicionar ${m.titulo} à playlist`);
-    adicionar.onclick = () => alterarItensPlaylist(p, (itens) => [...itens, itemObra(m)]);
-    const nomeObra = criar('span', 'nome-video');
-    nomeObra.append(criar('strong', '', m.titulo), criar('span', 'detalhe', ' · ' + textoEpisodios(m)));
-    li.append(adicionar, miniCapa(m), nomeObra);
-    return li;
+  const grade = $('#playlist-obras');
+  grade.replaceChildren(...obras.map((m) => {
+    const esta = naPlaylist.has(chaveItem(itemObra(m)));
+    const botao = criar('button', 'adicionar-obra' + (esta ? ' escolhida' : ''));
+    botao.dataset.tipo = m.tipo;
+    botao.dataset.foco = 'adicionar:' + m.id;
+    botao.setAttribute('aria-pressed', String(esta));
+    botao.setAttribute('aria-label', (esta ? 'Tirar ' : 'Adicionar ') + m.titulo + (esta ? ' da playlist' : ' à playlist'));
+    const capa = criar('span', 'adicionar-capa');
+    capa.append(criar('span', 'capa-icone', ICONES_TIPO[m.tipo]));
+    if (m.capaUrl) capa.append(imagemCapa(m.capaUrl));
+    capa.append(criar('span', 'adicionar-marca', esta ? '✓' : '＋'));
+    botao.append(capa, criar('span', 'adicionar-titulo', m.titulo));
+    botao.onclick = () => alterarItensPlaylist(p, (itens) => (esta
+      ? itens.filter((x) => chaveItem(x) !== chaveItem(itemObra(m)))
+      : [...itens, itemObra(m)]));
+    return botao;
   }));
   if (!obras.length) {
-    $('#playlist-obras').append(criar('li', 'detalhe', termo ? 'Nenhuma obra com esse nome fora da playlist.'
-      : midiasVisiveis().length ? 'Todas as obras da Biblioteca já estão nesta playlist.' : 'Sua Biblioteca ainda não tem obras.'));
+    grade.append(criar('p', 'detalhe', termo ? 'Nenhuma obra com esse nome.' : 'Sua Biblioteca ainda não tem obras.'));
   }
 
   // Vídeos avulsos (que não são de nenhuma obra) que ainda não estão na playlist.
@@ -1542,8 +1723,18 @@ function renderizarPlaylistAtual() {
 }
 
 function renderizarPlaylists() {
-  renderizarListaPlaylists();
+  // Guarda o foco para devolvê-lo ao mesmo botão depois de redesenhar.
+  const ativo = document.activeElement;
+  const foco = dialogoPlaylists.contains(ativo)
+    ? ativo.dataset?.foco ?? (ativo.classList?.contains('playlist-linha') ? 'linha:' + ativo.dataset.chave : null) : null;
+  renderizarGradePlaylists();
   renderizarPlaylistAtual();
+  if (foco && !ativo.isConnected) {
+    const alvo = foco.startsWith('linha:')
+      ? dialogoPlaylists.querySelector(`.playlist-linha[data-chave="${CSS.escape(foco.slice(6))}"]`)
+      : dialogoPlaylists.querySelector(`[data-foco="${CSS.escape(foco)}"]`);
+    alvo?.focus();
+  }
 }
 
 // As mudanças na playlist são salvas uma de cada vez, sempre em cima da versão mais nova.
@@ -1559,6 +1750,10 @@ function alterarItensPlaylist(p, transformar) {
       notificar('Não foi possível salvar a playlist: ' + err.message);
     }
     if (dialogoPlaylists.open) renderizarPlaylists();
+    if (atual.fixa) { // os botões "Minha lista" da Biblioteca e da página da obra
+      renderizar();
+      if (dialogoObra.open) renderizarObra();
+    }
   });
   return filaPlaylists;
 }
@@ -1566,7 +1761,7 @@ function alterarItensPlaylist(p, transformar) {
 function moverNaPlaylist(p, item, direcao) {
   alterarItensPlaylist(p, (lista) => {
     const i = lista.findIndex((x) => chaveItem(x) === chaveItem(item));
-    // Pula itens escondidos, para o botão sempre mover em relação ao vizinho que aparece na tela.
+    // Pula itens escondidos, para mover em relação ao vizinho que aparece na tela.
     let j = i + direcao;
     while (j >= 0 && j < lista.length && !itemVisivel(lista[j])) j += direcao;
     if (i === -1 || j < 0 || j >= lista.length) return lista;
@@ -1582,10 +1777,17 @@ function podeTocar(item) {
 }
 
 // Toca a playlist item por item. Cada obra abre como no botão "Assistir" da Biblioteca
-// (lista de episódios, continuando de onde parou); quando a obra acaba, vai para a próxima.
-function tocarPlaylist(p, inicio = null) {
+// (continuando de onde parou); quando a obra acaba, vai para a próxima.
+// No modo aleatório, a ordem das obras é sorteada (os episódios de cada obra seguem em ordem).
+function tocarPlaylist(p, inicio = null, { aleatorio = false } = {}) {
   const fila = p.itens.map((item, i) => ({ item, i })).filter(({ item }) => itemVisivel(item) && podeTocar(item));
-  let posicao = inicio === null ? 0 : fila.findIndex(({ i }) => i === inicio);
+  if (aleatorio) {
+    for (let k = fila.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [fila[k], fila[j]] = [fila[j], fila[k]];
+    }
+  }
+  const posicao = inicio === null ? 0 : fila.findIndex(({ i }) => i === inicio);
   if (posicao === -1 || !fila.length) return;
   dialogoPlaylists.close();
 
@@ -1593,7 +1795,7 @@ function tocarPlaylist(p, inicio = null) {
   const abrirPosicao = (k, automatico = false) => {
     const { item } = fila[k];
     const proximo = k + 1 < fila.length ? () => abrirPosicao(k + 1, true) : null;
-    const prefixo = `${p.nome} (${k + 1}/${fila.length}) · `;
+    const prefixo = `${p.nome}${aleatorio ? ' 🔀' : ''} (${k + 1}/${fila.length}) · `;
     if (item.tipo === 'obra') abrirPlayerItem(obraDoItem(item), { aoTerminar: proximo, prefixo });
     else abrirPlayer({ fila: [item.caminho], titulo: prefixo + nomeArquivo(item.caminho), aoTerminar: proximo });
     if (automatico && tocando?.escolhendo) tocar(tocando.indice);
@@ -1608,34 +1810,34 @@ async function abrirPlaylists(selecionar = null) {
     notificar('Não foi possível carregar as playlists: ' + err.message);
     return;
   }
-  if (selecionar) playlistAtualId = selecionar;
-  if (!playlists.some((p) => p.id === playlistAtualId)) playlistAtualId = playlists[0]?.id ?? null;
+  playlistAtualId = selecionar && playlists.some((p) => p.id === selecionar) ? selecionar : null;
   $('#playlist-busca').value = '';
+  $('#playlist-adicionar').hidden = true;
+  fecharMenuPlaylist();
   renderizarPlaylists();
   if (!dialogoPlaylists.open) dialogoPlaylists.showModal();
 }
 
-$('#playlist-nova').onclick = async () => {
+async function criarNovaPlaylist() {
   try {
     const nova = await criarPlaylist(nomeNovaPlaylist());
-    playlistAtualId = nova.id;
-    renderizarPlaylists();
+    abrirPaginaPlaylist(nova.id);
     $('#playlist-nome').select();
   } catch (err) {
     notificar(err.message);
   }
-};
+}
 
 // Renomeia ao sair do campo ou apertar Enter.
 async function renomearPlaylist() {
   const p = playlists.find((x) => x.id === playlistAtualId);
   const campo = $('#playlist-nome');
   const nome = campo.value.trim();
-  if (!p || nome === p.nome) return;
+  if (!p || p.fixa || nome === p.nome) return;
   if (!nome) { campo.value = p.nome; return; }
   try {
     await salvarPlaylist(p, { nome });
-    renderizarListaPlaylists();
+    renderizarGradePlaylists();
   } catch (err) {
     notificar(err.message);
     campo.value = p.nome;
@@ -1645,25 +1847,72 @@ $('#playlist-nome').addEventListener('change', renomearPlaylist);
 $('#playlist-nome').addEventListener('keydown', (evento) => {
   if (evento.key === 'Enter') { evento.preventDefault(); evento.target.blur(); }
 });
-$('#playlist-busca').addEventListener('input', aposDigitar(renderizarPlaylistAtual));
+$('#playlist-busca').addEventListener('input', aposDigitar(() => {
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  if (p) renderizarAdicionarObras(p);
+}));
+$('#playlist-voltar').onclick = voltarParaPlaylists;
 $('#playlist-tocar').onclick = () => {
   const p = playlists.find((x) => x.id === playlistAtualId);
   if (p) tocarPlaylist(p);
 };
-$('#playlist-excluir').onclick = async () => {
+$('#playlist-aleatorio').onclick = () => {
   const p = playlists.find((x) => x.id === playlistAtualId);
-  if (!p) return;
+  if (p) tocarPlaylist(p, null, { aleatorio: true });
+};
+$('#playlist-adicionar-btn').onclick = () => {
+  const painel = $('#playlist-adicionar');
+  painel.hidden = !painel.hidden;
+  $('#playlist-adicionar-btn').setAttribute('aria-expanded', String(!painel.hidden));
+  if (!painel.hidden) {
+    const p = playlists.find((x) => x.id === playlistAtualId);
+    if (p) renderizarAdicionarObras(p);
+    $('#playlist-busca').focus();
+  }
+};
+
+// Menu "⋯" (renomear e excluir).
+function fecharMenuPlaylist() {
+  $('#playlist-menu').hidden = true;
+  $('#playlist-mais').setAttribute('aria-expanded', 'false');
+}
+$('#playlist-mais').onclick = () => {
+  const abrir = $('#playlist-menu').hidden;
+  $('#playlist-menu').hidden = !abrir;
+  $('#playlist-mais').setAttribute('aria-expanded', String(abrir));
+  if (abrir) $('#playlist-renomear').focus();
+};
+dialogoPlaylists.addEventListener('click', (evento) => {
+  if (!evento.target.closest('.menu-mais')) fecharMenuPlaylist();
+});
+$('#playlist-menu').addEventListener('keydown', (evento) => {
+  if (evento.key !== 'Escape') return;
+  evento.preventDefault(); // fecha só o menu, não a janela
+  fecharMenuPlaylist();
+  $('#playlist-mais').focus();
+});
+$('#playlist-renomear').onclick = () => {
+  fecharMenuPlaylist();
+  $('#playlist-nome').focus();
+  $('#playlist-nome').select();
+};
+$('#playlist-excluir').onclick = async () => {
+  fecharMenuPlaylist();
+  const p = playlists.find((x) => x.id === playlistAtualId);
+  if (!p || p.fixa) return;
   const ok = await confirmar({
     titulo: 'Excluir playlist',
     texto: 'Excluir a playlist “' + p.nome + '”?',
     detalhe: 'Só a playlist é apagada. As obras continuam na Biblioteca e os vídeos continuam no PC.',
+    botao: 'Excluir',
   });
   if (!ok) return;
   try {
     await api('DELETE', '/api/playlists/' + encodeURIComponent(p.id));
     playlists = playlists.filter((x) => x.id !== p.id);
-    playlistAtualId = playlists[0]?.id ?? null;
+    playlistAtualId = null;
     renderizarPlaylists();
+    $('#playlists-grade').querySelector('button')?.focus();
     notificar('Playlist excluída.');
   } catch (err) {
     notificar(err.message);
@@ -1724,6 +1973,10 @@ formAddPlaylist.addEventListener('submit', async (evento) => {
     }
     await salvarPlaylist(p, { itens: [...p.itens, ...novos] });
     dialogoAddPlaylist.close();
+    if (p.fixa) {
+      renderizar();
+      if (dialogoObra.open) renderizarObra();
+    }
     notificar(novos.length
       ? `${contarItens(novos.length)} ${novos.length === 1 ? 'adicionado' : 'adicionados'} à playlist “${p.nome}”.`
       : `Isso já estava na playlist “${p.nome}”.`);
@@ -1986,13 +2239,15 @@ function renderizarObra() {
     mais.onclick = () => avancarEpisodio(m);
     botoes.push(mais);
   }
+  const minha = botaoMinhaLista(m, 'btn');
+  minha.dataset.foco = 'obra-lista';
   const paraPlaylist = criar('button', 'btn', '≡ Playlist');
   paraPlaylist.onclick = () => abrirAdicionarPlaylist([itemObra(m)], m.titulo);
   const editar = criar('button', 'btn', 'Editar');
   editar.onclick = () => abrirFormulario(m);
   const remover = criar('button', 'btn perigo', 'Remover');
   remover.onclick = () => removerItem(m);
-  botoes.push(paraPlaylist, editar, remover);
+  botoes.push(minha, paraPlaylist, editar, remover);
   $('#obra-botoes').replaceChildren(...botoes);
 
   // Episódios
@@ -2578,6 +2833,8 @@ document.addEventListener('keydown', (evento) => {
 
 recarregar();
 carregarVideos();
+// Para os botões "Minha lista" dos cartões saberem o que já está nela.
+carregarPlaylists().then(() => { if (midias.length) renderizar(); }).catch(() => {});
 
 // Avisa o servidor que o app continua aberto (ele desliga sozinho quando aberto pelo atalho).
 setInterval(() => { api('GET', '/api/ping').catch(() => {}); }, 30 * 1000);
