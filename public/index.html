@@ -9,8 +9,18 @@
 <body>
   <header class="topo">
     <h1>🎬 Mídia Perigosa</h1>
-    <button id="btn-adicionar" class="btn primario">+ Adicionar</button>
+    <div class="botoes-topo">
+      <button id="btn-galeria" class="btn">🎞️ Galeria de vídeos</button>
+      <button id="btn-config" class="btn" title="Escolher a pasta de vídeos do PC">📁 Pasta de vídeos</button>
+      <button id="btn-adicionar" class="btn primario">+ Adicionar</button>
+    </div>
   </header>
+
+  <div id="aviso-servidor" class="aviso" role="alert" hidden>
+    ⚠️ O servidor do app não está rodando, então não dá para adicionar nem salvar mídias.
+    Dê dois cliques em <strong>iniciar.bat</strong> na pasta do app (ou rode <code>npm start</code>)
+    e depois abra <a href="http://localhost:3000">http://localhost:3000</a>.
+  </div>
 
   <section class="filtros">
     <input id="busca" type="search" placeholder="Buscar por título..." aria-label="Buscar por título">
@@ -35,6 +45,7 @@
     <p id="vazio" class="vazio" hidden></p>
   </main>
 
+  <!-- Formulário de adicionar/editar -->
   <dialog id="dialogo">
     <form id="formulario" method="dialog">
       <h2 id="titulo-dialogo">Adicionar mídia</h2>
@@ -57,8 +68,8 @@
             <option value="abandonado">Abandonado</option>
           </select>
         </label>
-        <label>Nota (1–10)
-          <input name="nota" type="number" min="1" max="10" step="1" placeholder="—">
+        <label>Nota (1–100)
+          <input name="nota" type="number" min="1" max="100" step="1" placeholder="—">
         </label>
       </div>
       <div class="linha" id="campos-episodios">
@@ -72,9 +83,71 @@
       <label>URL da capa
         <input name="capaUrl" type="url" placeholder="https://...">
       </label>
+
+      <fieldset class="arquivos">
+        <legend>Vídeos do PC <span id="arquivos-contagem" class="detalhe"></span></legend>
+        <p id="arquivos-aviso" class="detalhe" hidden></p>
+        <div class="linha-arquivos">
+          <input id="arquivos-busca" type="search" placeholder="Filtrar vídeos (ex.: nome da pasta)">
+          <button type="button" id="arquivos-todos" class="btn pequeno">Marcar visíveis</button>
+          <button type="button" id="arquivos-nenhum" class="btn pequeno">Desmarcar todos</button>
+        </div>
+        <div id="arquivos-lista" class="lista-arquivos"></div>
+      </fieldset>
+
       <p id="erro-form" class="erro" hidden></p>
       <div class="acoes">
         <button type="button" id="btn-cancelar" class="btn">Cancelar</button>
+        <button type="submit" class="btn primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Player de vídeo -->
+  <dialog id="player" class="dialogo-grande">
+    <div class="player-topo">
+      <h2 id="player-titulo"></h2>
+      <button type="button" id="player-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <div class="player-corpo">
+      <div class="player-video">
+        <video id="video" controls preload="metadata"></video>
+        <p id="player-erro" class="erro" hidden></p>
+        <div class="player-controles">
+          <button type="button" id="player-anterior" class="btn pequeno">⏮ Anterior</button>
+          <span id="player-episodio" class="detalhe"></span>
+          <button type="button" id="player-proximo" class="btn pequeno">Próximo ⏭</button>
+        </div>
+      </div>
+      <ol id="player-lista" class="player-lista"></ol>
+    </div>
+  </dialog>
+
+  <!-- Galeria com todos os vídeos da pasta -->
+  <dialog id="galeria" class="dialogo-grande">
+    <div class="player-topo">
+      <h2>🎞️ Galeria de vídeos</h2>
+      <button type="button" id="galeria-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <p id="galeria-pasta" class="detalhe"></p>
+    <input id="galeria-busca" type="search" placeholder="Buscar vídeo..." class="largura-total">
+    <div id="galeria-lista" class="galeria-lista"></div>
+  </dialog>
+
+  <!-- Configuração da pasta de vídeos -->
+  <dialog id="config">
+    <form id="form-config" method="dialog">
+      <h2>📁 Pasta de vídeos</h2>
+      <p class="detalhe">
+        Escolha a pasta do seu PC onde ficam os vídeos baixados. O app mostra os vídeos dela e das subpastas.
+        Dica: no Explorador de Arquivos, clique com o botão direito na pasta e escolha <strong>"Copiar como caminho"</strong>, depois cole aqui.
+      </p>
+      <label>Caminho da pasta
+        <input name="pastaVideos" required placeholder="C:\Users\Voce\Videos">
+      </label>
+      <p id="erro-config" class="erro" hidden></p>
+      <div class="acoes">
+        <button type="button" id="config-cancelar" class="btn">Cancelar</button>
         <button type="submit" class="btn primario">Salvar</button>
       </div>
     </form>

@@ -7,11 +7,30 @@ App simples para organizar os **filmes, séries e animes** que você quer ver, e
 - Adicionar, editar e remover itens
 - Tipo: filme, série ou anime
 - Status: quero ver, assistindo, concluído ou abandonado
-- Nota de 1 a 10
+- Nota de 1 a 100
 - Episódio atual e total de episódios (séries e animes), com barra de progresso e botão **+1 ep**
 - Capa a partir de uma URL de imagem
 - Busca por título e filtros por tipo e status
+- **Assistir os vídeos baixados no seu PC direto no app** (galeria de vídeos e player)
 - Dados salvos no seu computador (arquivo `data/midias.json`)
+
+## Assistir vídeos do seu PC
+
+1. Clique em **📁 Pasta de vídeos** e informe a pasta onde ficam seus vídeos baixados
+   (o padrão é a sua pasta "Vídeos"). Dica: no Explorador de Arquivos, clique com o botão direito
+   na pasta → **Copiar como caminho** e cole no app. Subpastas também são lidas.
+2. Abra a **🎞️ Galeria de vídeos** para ver tudo o que tem na pasta. Dá para assistir qualquer vídeo,
+   assistir uma pasta inteira em sequência, ou clicar em **+ Criar item com a pasta**
+   (ótimo para uma temporada de anime: cada vídeo vira um episódio).
+3. Ou, ao adicionar/editar um item, marque os vídeos dele na seção **Vídeos do PC**.
+4. No cartão do item, clique em **▶ Assistir** (ou na capa). Séries e animes começam no próximo
+   episódio que você ainda não viu; ao terminar um episódio, o progresso avança sozinho e o próximo começa.
+
+Formatos: **MP4** e **WebM** funcionam sempre. **MKV** funciona na maioria dos casos no Chrome/Edge,
+mas depende do codec do arquivo. AVI e WMV não são suportados pelos navegadores.
+
+Os vídeos **não são copiados nem movidos**: o app só lê os arquivos onde eles já estão.
+Remover um item do app não apaga nenhum vídeo.
 
 ## Requisitos
 
@@ -20,6 +39,15 @@ App simples para organizar os **filmes, séries e animes** que você quer ver, e
 Não precisa instalar mais nada: o app não usa bibliotecas externas, então **não é necessário rodar `npm install`**.
 
 ## Como rodar
+
+### Jeito mais fácil
+
+Dê **dois cliques em `iniciar.bat`** na pasta do app. Uma janela preta vai abrir (é o servidor) e o navegador abre sozinho em <http://localhost:3000>.
+Deixe a janela preta aberta enquanto usa o app; para fechar o app, feche essa janela.
+
+> ⚠️ Não abra o arquivo `public/index.html` direto: sem o servidor rodando, o app não consegue adicionar nem salvar mídias (a página mostra um aviso quando isso acontece).
+
+### Pelo PowerShell
 
 1. Abra o PowerShell na pasta do projeto.
 2. Rode:
@@ -39,8 +67,10 @@ $env:PORT = 8080; npm start
 
 ## Onde ficam os dados
 
-Tudo fica em `data/midias.json`, criado automaticamente na primeira vez que você adiciona algo.
-Para fazer backup, basta copiar esse arquivo. Ele não é enviado para o Git (está no `.gitignore`).
+Tudo fica na pasta `data/`: `midias.json` (seus itens) e `config.json` (a pasta de vídeos escolhida).
+Para fazer backup, basta copiar essa pasta. Ela não é enviada para o Git (está no `.gitignore`).
+
+> Notas antigas, da época em que a escala era de 1 a 10, são convertidas sozinhas para a escala nova na primeira vez que o app abre (7 → 70).
 
 ## Testes
 
@@ -52,10 +82,12 @@ npm test
 
 | Arquivo | O que faz |
 | --- | --- |
-| `server.js` | Servidor Node que entrega a página e oferece a API `/api/midias` (listar, criar, editar, remover), salvando tudo em JSON |
+| `iniciar.bat` | Atalho de dois cliques: liga o servidor e abre o navegador |
+| `server.js` | Servidor Node que entrega a página, oferece a API `/api/midias` (listar, criar, editar, remover), lista os vídeos da pasta (`/api/videos`) e transmite os vídeos (`/video`) |
 | `public/index.html` | Estrutura da página |
 | `public/style.css` | Visual (tema escuro) |
-| `public/app.js` | Lógica da interface: lista, busca, filtros e formulário |
+| `public/app.js` | Lógica da interface: lista, busca, filtros, formulário, galeria e player |
 | `test/api.test.js` | Testes automáticos da API |
 
-O servidor só aceita conexões do próprio computador (`127.0.0.1`), então outras pessoas na rede não conseguem acessar seus dados.
+O servidor só aceita conexões do próprio computador (`127.0.0.1`), então outras pessoas na rede não conseguem acessar seus dados nem seus vídeos.
+O app também só entrega arquivos de vídeo que estejam dentro da pasta de vídeos escolhida.
