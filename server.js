@@ -18,6 +18,8 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const PASTA_VIDEOS_PADRAO = process.env.VIDEOS_DIR || path.join(os.homedir(), 'Videos');
 
 const PLAYLISTS_FILE = path.join(DATA_DIR, 'playlists.json');
+const HISTORICO_FILE = path.join(DATA_DIR, 'historico.json');
+const MINIATURAS_DIR = path.join(DATA_DIR, 'miniaturas');
 
 const TIPOS = ['filme', 'serie', 'anime', 'hentai'];
 const STATUS = ['quero_ver', 'assistindo', 'concluido', 'abandonado'];
@@ -339,9 +341,12 @@ function validar(dados) {
   const generosLimpos = [...new Set(generos.map((g) => g.trim()).filter(Boolean))];
   if (generosLimpos.some((g) => g.length > 40)) throw new Error('Cada gênero pode ter no máximo 40 letras.');
 
+  const anotacao = String(dados.anotacao ?? '').trim();
+  if (anotacao.length > 2000) throw new Error('A anotação pode ter no máximo 2000 letras.');
+
   return {
     titulo, tipo: dados.tipo, status: dados.status, nota, episodioAtual, totalEpisodios, capaUrl,
-    generos: generosLimpos, arquivos,
+    generos: generosLimpos, arquivos, anotacao,
   };
 }
 
@@ -491,6 +496,69 @@ async function listarVideosComCache(pastas) {
 
 let procurando = null; // uma busca por vez, mesmo que o botão seja clicado de novo
 
+// ---------- Estatísticas (tempo assistido por dia) ----------
+// historico.json: { dias: { "2026-12-05": { "<id da obra ou _avulso>": { s: segundos, e: episódios, h: hentai } } } }
+
+async function tratarHistorico(req, res) {
+  const historico = lerJson(HISTORICO_FILE, { dias: {} });
+  if (!historico.dias || typeof historico.dias !== 'object') historico.dias = {};
+  if (req.method === 'GET') return responderJson(res, 200, historico);
+  if (req.method !== 'POST') return responderJson(res, 405, { erro: 'Método não permitido.' });
+  const corpo = await lerCorpo(req);
+  const data = String(corpo.data ?? '');
+  const chave = String(corpo.chave ?? '');
+  const segundos = Number(corpo.segundos ?? 0);
+  const episodios = Number(corpo.episodios ?? 0);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || Number.isNaN(Date.parse(data))) throw new Error('Data inválida.');
+  if (!chave || chave.length > 100) throw new Error('Item inválido.');
+  if (!Number.isFinite(segundos) || segundos < 0 || segundos > 7200) throw new Error('Tempo inválido.');
+  if (!Number.isInteger(episodios) || episodios < 0 || episodios > 10) throw new Error('Episódios inválidos.');
+  const dia = historico.dias[data] ??= {};
+  if (!dia[chave] && Object.keys(dia).length >= 500) throw new Error('Itens demais neste dia.');
+  const atual = dia[chave] ??= { s: 0, e: 0 };
+  atual.s = Math.round((atual.s + segundos) * 10) / 10;
+  atual.e += episodios;
+  if (corpo.hentai === true) atual.h = true;
+  gravarJson(HISTORICO_FILE, historico);
+  return responderJson(res, 200, { ok: true });
+}
+
+// ---------- Miniaturas da Galeria ----------
+// O app tira uma "foto" de um quadro do vídeo e manda para cá; fica guardada em data/miniaturas.
+
+function arquivoMiniatura(caminho) {
+  const nome = crypto.createHash('sha1').update(chaveCaminho(caminho)).digest('hex');
+  return path.join(MINIATURAS_DIR, nome + '.jpg');
+}
+
+function caminhoPermitido(caminho) {
+  return typeof caminho === 'string' && caminho.length <= 1000 && path.isAbsolute(caminho)
+    && dentroDasPastas(caminho, carregarConfig().pastas);
+}
+
+function servirMiniatura(req, res, url) {
+  const pedido = url.searchParams.get('c') || '';
+  if (!caminhoPermitido(pedido)) { res.writeHead(404); return res.end(); }
+  fs.readFile(arquivoMiniatura(pedido), (err, conteudo) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=604800' });
+    res.end(conteudo);
+  });
+}
+
+async function guardarMiniatura(req, res) {
+  const corpo = await lerCorpo(req);
+  if (!caminhoPermitido(corpo.caminho)) throw new Error('Vídeo fora das pastas escolhidas.');
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(corpo.imagem ?? ''));
+  const bytes = m ? Buffer.from(m[1], 'base64') : null;
+  if (!bytes || bytes.length < 100 || bytes.length > 300 * 1024 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    throw new Error('Imagem inválida.');
+  }
+  fs.mkdirSync(MINIATURAS_DIR, { recursive: true });
+  fs.writeFileSync(arquivoMiniatura(corpo.caminho), bytes);
+  res.writeHead(204); return res.end();
+}
+
 async function tratarPlaylists(req, res, id) {
   const playlists = carregarPlaylists();
   if (!id && req.method === 'GET') return responderJson(res, 200, playlists);
@@ -541,6 +609,10 @@ async function tratarApi(req, res, url) {
     }
 
     if (partes[1] === 'playlists' && partes.length <= 3) return await tratarPlaylists(req, res, partes[2]);
+
+    if (partes[1] === 'historico' && partes.length === 2) return await tratarHistorico(req, res);
+
+    if (partes[1] === 'miniaturas' && partes.length === 2 && req.method === 'POST') return await guardarMiniatura(req, res);
 
     if (partes[1] !== 'midias' || partes.length > 3) return responderJson(res, 404, { erro: 'Rota não encontrada.' });
     const id = partes[2];
@@ -611,6 +683,8 @@ const servidor = http.createServer((req, res) => {
     tratarApi(req, res, url).catch((err) => responderJson(res, 500, { erro: err.message }));
   } else if (url.pathname === '/video' && (req.method === 'GET' || req.method === 'HEAD')) {
     servirVideo(req, res, url);
+  } else if (url.pathname === '/miniatura' && req.method === 'GET') {
+    servirMiniatura(req, res, url);
   } else if (req.method === 'GET') {
     servirArquivo(req, res);
   } else {

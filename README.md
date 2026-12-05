@@ -9,9 +9,17 @@ App simples para organizar os **filmes, séries e animes** que você quer ver, e
 - Status: quero ver, assistindo, concluído ou abandonado
 - Nota de 1 a 100
 - Episódio atual e total de episódios (séries e animes), com barra de progresso e botão **+1 ep**
-- Capa a partir de uma URL de imagem
-- Busca por título e filtros por tipo e status
-- **Assistir os vídeos baixados no seu PC direto no app** (galeria de vídeos e player)
+- Capa a partir de uma URL de imagem, ou pelo botão **🔎 Buscar capa** (procura no AniList e no TVmaze;
+  só o título é enviado, e só quando você clica)
+- Busca por título e filtros por tipo, status e gênero
+- **Prateleiras** por categoria (Assistindo, Quero ver, Maiores notas, um por gênero...), ou grade e lista
+- **Destaque "Continuar assistindo"**: um clique e o próximo episódio começa, de onde você parou
+- **Página da obra**: clique na capa para ver os episódios (✓ vistos, "parou em 12:34", duração),
+  marcar episódios como vistos e escrever suas anotações
+- **📊 Estatísticas**: tempo assistido, sequência de dias, gênero favorito e gráfico da semana
+  (conta o que for assistido pelo app)
+- **Assistir os vídeos baixados no seu PC direto no app** (galeria com miniaturas e player com
+  **pular abertura**, **modo cinema** e atalhos de teclado; aperte **?** para ver os atalhos)
 - Dados salvos no seu computador (arquivo `data/midias.json`)
 
 ## Assistir vídeos do seu PC
@@ -24,8 +32,9 @@ App simples para organizar os **filmes, séries e animes** que você quer ver, e
    assistir uma pasta inteira em sequência, ou clicar em **+ Criar item com a pasta**
    (ótimo para uma temporada de anime: cada vídeo vira um episódio).
 3. Ou, ao adicionar/editar um item, marque os vídeos dele na seção **Vídeos do PC**.
-4. No cartão do item, clique em **▶ Assistir** (ou na capa). Séries e animes começam no próximo
-   episódio que você ainda não viu; ao terminar um episódio, o progresso avança sozinho e o próximo começa.
+4. No cartão do item, clique no **▶** da capa para assistir direto, ou na capa para abrir a página da obra
+   e escolher o episódio. Séries e animes começam no próximo episódio que você ainda não viu; ao terminar
+   um episódio, o progresso avança sozinho e o próximo começa.
 
 Formatos: **MP4** e **WebM** funcionam sempre. **MKV** funciona na maioria dos casos no Chrome/Edge,
 mas depende do codec do arquivo. AVI e WMV não são suportados pelos navegadores.
@@ -102,8 +111,10 @@ $env:PORT = 8080; npm start
 
 ## Onde ficam os dados
 
-Tudo fica na pasta `data/`: `midias.json` (seus itens), `playlists.json` e `config.json`
-(pastas de vídeos e se o hentai aparece). Para fazer backup, basta copiar essa pasta.
+Tudo fica na pasta `data/`: `midias.json` (seus itens), `playlists.json`, `config.json`
+(pastas de vídeos e se o hentai aparece), `historico.json` (tempo assistido, para as Estatísticas)
+e a pasta `miniaturas` (fotos dos vídeos da Galeria; pode apagar, elas são refeitas sozinhas).
+Para fazer backup, basta copiar essa pasta.
 Ela não é enviada para o Git (está no `.gitignore`).
 
 A cada gravação, o app guarda a versão anterior de cada arquivo como `.bak`. Se um arquivo estragar

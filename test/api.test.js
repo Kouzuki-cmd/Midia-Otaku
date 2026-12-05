@@ -381,3 +381,52 @@ test('acentos chegam inteiros mesmo divididos no meio da letra', async () => {
   assert.strictEqual(resposta.titulo, 'Ação Ç');
   await req('DELETE', `${BASE}/${resposta.id}`);
 });
+test('anotação pessoal: salva, limpa espaços e tem limite', async () => {
+  let r = await req('POST', BASE, { titulo: 'Com nota', tipo: 'filme', status: 'quero_ver', anotacao: '  Indicado pelo Zé  ' });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(r.corpo.anotacao, 'Indicado pelo Zé');
+  r = await req('POST', BASE, { titulo: 'Longa', tipo: 'filme', status: 'quero_ver', anotacao: 'x'.repeat(2001) });
+  assert.strictEqual(r.status, 400);
+  r = await req('POST', BASE, { titulo: 'Sem anotação', tipo: 'filme', status: 'quero_ver' });
+  assert.strictEqual(r.corpo.anotacao, '');
+});
+
+test('histórico de tempo assistido (estatísticas)', async () => {
+  let r = await req('GET', `${RAIZ}/api/historico`);
+  assert.deepStrictEqual(r.corpo, { dias: {} });
+  await req('POST', `${RAIZ}/api/historico`, { data: '2026-12-05', chave: 'obra1', segundos: 60.5, episodios: 0 });
+  await req('POST', `${RAIZ}/api/historico`, { data: '2026-12-05', chave: 'obra1', segundos: 30, episodios: 1 });
+  await req('POST', `${RAIZ}/api/historico`, { data: '2026-12-05', chave: '_avulso_h', segundos: 10, hentai: true });
+  r = await req('GET', `${RAIZ}/api/historico`);
+  assert.deepStrictEqual(r.corpo.dias['2026-12-05'], { obra1: { s: 90.5, e: 1 }, _avulso_h: { s: 10, e: 0, h: true } });
+  for (const ruim of [
+    { data: '05/12/2026', chave: 'a', segundos: 1 },
+    { data: '2026-12-05', chave: '', segundos: 1 },
+    { data: '2026-12-05', chave: 'a', segundos: -5 },
+    { data: '2026-12-05', chave: 'a', segundos: 99999 },
+    { data: '2026-12-05', chave: 'a', segundos: 1, episodios: 1.5 },
+  ]) {
+    r = await req('POST', `${RAIZ}/api/historico`, ruim);
+    assert.strictEqual(r.status, 400, JSON.stringify(ruim));
+  }
+});
+
+test('miniaturas: guarda e entrega só de vídeos das pastas', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]);
+  const imagem = 'data:image/jpeg;base64,' + jpeg.toString('base64');
+  const caminho = path.join(outraPasta, 'outro.mp4'); // pasta que continua configurada
+  const url = `${RAIZ}/miniatura?c=${encodeURIComponent(caminho)}`;
+  assert.strictEqual((await fetch(url)).status, 404);
+  let r = await req('POST', `${RAIZ}/api/miniaturas`, { caminho, imagem });
+  assert.strictEqual(r.status, 204);
+  const resp = await fetch(url);
+  assert.strictEqual(resp.status, 200);
+  assert.strictEqual(resp.headers.get('content-type'), 'image/jpeg');
+  assert.deepStrictEqual(Buffer.from(await resp.arrayBuffer()), jpeg);
+  // fora das pastas e imagem que não é JPEG: recusados
+  r = await req('POST', `${RAIZ}/api/miniaturas`, { caminho: path.join(os.tmpdir(), 'x.mp4'), imagem });
+  assert.strictEqual(r.status, 400);
+  r = await req('POST', `${RAIZ}/api/miniaturas`, { caminho, imagem: 'data:image/jpeg;base64,' + Buffer.alloc(200).toString('base64') });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual((await fetch(`${RAIZ}/miniatura?c=${encodeURIComponent(path.join(os.tmpdir(), 'x.mp4'))}`)).status, 404);
+});

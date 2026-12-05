@@ -16,8 +16,10 @@
       <a class="nav-link" href="#biblioteca" aria-current="page"><span aria-hidden="true">▦</span> Biblioteca</a>
       <button id="btn-galeria" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">▤</span> Galeria de vídeos</button>
       <button id="btn-playlists" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">≡</span> Playlists</button>
+      <button id="btn-estatisticas" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">📊</span> Estatísticas</button>
       <button id="btn-config" class="nav-link" aria-haspopup="dialog"><span aria-hidden="true">⚙</span> Configurações</button>
     </nav>
+    <button id="btn-atalhos" class="nav-link tema" aria-haspopup="dialog"><span aria-hidden="true">⌨</span> Atalhos (?)</button>
     <button id="tema" class="nav-link tema">☀ Tema claro</button>
   </aside>
   <main id="biblioteca">
@@ -31,6 +33,7 @@
     <dl id="estatisticas" class="estatisticas" hidden></dl>
     <section id="continuar" hidden aria-labelledby="titulo-continuar">
       <h2 id="titulo-continuar">Continuar assistindo</h2>
+      <div id="destaque" class="destaque"></div>
       <div id="recentes" class="recentes"></div>
     </section>
     <section aria-labelledby="titulo-colecao">
@@ -63,8 +66,13 @@
           <option value="nota">Maior nota</option>
           <option value="progresso">Maior progresso</option>
         </select>
-        <button id="visualizacao" class="btn" aria-pressed="false">☷ Lista</button>
+        <select id="visualizacao" aria-label="Modo de visualização">
+          <option value="prateleiras">☰ Prateleiras</option>
+          <option value="grade">▦ Grade</option>
+          <option value="lista">☷ Lista</option>
+        </select>
       </div>
+      <div id="prateleiras" class="prateleiras" hidden></div>
       <div id="carregando" class="grade" role="status" aria-label="Carregando biblioteca">
         <div class="esqueleto"></div><div class="esqueleto"></div><div class="esqueleto"></div>
       </div>
@@ -115,9 +123,16 @@
           <input name="totalEpisodios" type="number" min="1" step="1">
         </label>
       </div>
-      <label>URL da capa
-        <input name="capaUrl" type="url" placeholder="https://...">
-      </label>
+      <div class="linha capa-linha">
+        <label>URL da capa
+          <input name="capaUrl" type="url" placeholder="https://...">
+        </label>
+        <button type="button" id="buscar-capa" class="btn">🔎 Buscar capa</button>
+      </div>
+      <div id="capa-resultados" class="capa-resultados" hidden>
+        <p id="capa-status" class="detalhe" role="status"></p>
+        <div id="capa-opcoes" class="capa-opcoes"></div>
+      </div>
 
       <fieldset class="generos">
         <legend>Gêneros <span id="generos-contagem" class="detalhe"></span></legend>
@@ -138,6 +153,10 @@
         </div>
         <div id="arquivos-lista" class="lista-arquivos"></div>
       </fieldset>
+
+      <label>Minhas anotações
+        <textarea name="anotacao" maxlength="2000" rows="3" placeholder="O que achou, onde parou, quem indicou..."></textarea>
+      </label>
 
       <p id="erro-form" role="alert" class="erro" hidden></p>
       <div class="acoes">
@@ -160,7 +179,10 @@
           <p id="escolha-progresso" class="detalhe"></p>
           <button type="button" id="player-continuar" class="btn primario"></button>
         </div>
-        <video id="video" controls preload="metadata"></video>
+        <div class="video-caixa">
+          <video id="video" controls preload="metadata"></video>
+          <button type="button" id="pular-abertura" class="btn pular-abertura" hidden>Pular abertura ⏭</button>
+        </div>
         <p id="player-erro" role="alert" class="erro" hidden></p>
         <div id="contagem-player" class="contagem-player" hidden>
           <span id="tempo-restante" role="status"></span>
@@ -169,6 +191,7 @@
         <div class="player-controles">
           <button type="button" id="player-anterior" class="btn pequeno">⏮ Anterior</button>
           <span id="player-episodio" class="detalhe"></span>
+          <button type="button" id="player-cinema" class="btn pequeno" aria-pressed="false" title="Modo cinema (C)">🎬 Modo cinema</button>
           <button type="button" id="player-proximo" class="btn pequeno">Próximo ⏭</button>
         </div>
       </div>
@@ -281,6 +304,77 @@
       <div class="acoes">
         <button type="button" id="config-fechar" class="btn">Fechar</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Página da obra -->
+  <dialog id="obra" class="dialogo-grande" aria-labelledby="obra-titulo">
+    <div class="obra-fundo" aria-hidden="true"></div>
+    <div class="obra-corpo">
+      <div id="obra-capa" class="obra-capa capa"></div>
+      <div class="obra-info">
+        <div class="player-topo">
+          <h2 id="obra-titulo"></h2>
+          <button type="button" id="obra-fechar" class="btn">Fechar ✕</button>
+        </div>
+        <div id="obra-etiquetas" class="etiquetas"></div>
+        <div id="obra-generos" class="etiquetas"></div>
+        <p id="obra-progresso-texto" class="detalhe"></p>
+        <div id="obra-progresso" class="progresso"><div></div></div>
+        <div id="obra-botoes" class="linha obra-botoes"></div>
+        <label class="obra-anotacao">Minhas anotações
+          <textarea id="obra-anotacao" maxlength="2000" rows="3" placeholder="O que achou, onde parou, quem indicou..."></textarea>
+        </label>
+        <p id="obra-anotacao-status" class="detalhe" role="status"></p>
+      </div>
+    </div>
+    <h3 id="obra-episodios-titulo" class="subtitulo">Episódios</h3>
+    <ol id="obra-episodios" class="obra-episodios"></ol>
+  </dialog>
+
+  <!-- Estatísticas -->
+  <dialog id="estatisticas-dialogo" class="dialogo-grande" aria-labelledby="estatisticas-titulo">
+    <div class="player-topo">
+      <h2 id="estatisticas-titulo">Estatísticas</h2>
+      <button type="button" id="estatisticas-fechar" class="btn">Fechar ✕</button>
+    </div>
+    <p id="estatisticas-desde" class="detalhe"></p>
+    <div id="estatisticas-cartoes" class="estat-cartoes"></div>
+    <h3 class="subtitulo">Últimos 7 dias</h3>
+    <div id="estatisticas-grafico" class="estat-grafico" role="img"></div>
+    <div class="estat-colunas">
+      <div>
+        <h3 class="subtitulo">Mais assistidos</h3>
+        <ol id="estatisticas-top" class="estat-top"></ol>
+      </div>
+      <div>
+        <h3 class="subtitulo">Sua biblioteca</h3>
+        <dl id="estatisticas-biblioteca" class="estat-biblioteca"></dl>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Atalhos de teclado -->
+  <dialog id="atalhos" aria-labelledby="atalhos-titulo">
+    <h2 id="atalhos-titulo">Atalhos de teclado</h2>
+    <h3 class="subtitulo">Na Biblioteca</h3>
+    <dl class="atalhos-lista">
+      <dt><kbd>/</kbd></dt><dd>Buscar por título</dd>
+      <dt><kbd>N</kbd></dt><dd>Adicionar mídia</dd>
+      <dt><kbd>?</kbd></dt><dd>Mostrar esta ajuda</dd>
+    </dl>
+    <h3 class="subtitulo">No player</h3>
+    <dl class="atalhos-lista">
+      <dt><kbd>Espaço</kbd></dt><dd>Pausar / continuar</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Voltar / avançar 10 segundos</dd>
+      <dt><kbd>S</kbd></dt><dd>Pular abertura (+90 segundos)</dd>
+      <dt><kbd>N</kbd> <kbd>P</kbd></dt><dd>Próximo / anterior episódio</dd>
+      <dt><kbd>C</kbd></dt><dd>Modo cinema</dd>
+      <dt><kbd>F</kbd></dt><dd>Tela cheia</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Sair do modo cinema / fechar</dd>
+    </dl>
+    <div class="acoes">
+      <button type="button" id="atalhos-fechar" class="btn">Fechar</button>
     </div>
   </dialog>
 

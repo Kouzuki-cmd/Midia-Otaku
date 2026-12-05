@@ -100,7 +100,9 @@ function ler(chave) {
 function guardar(chave, valor) {
   try { localStorage.setItem('midia:' + chave, valor); } catch { /* armazenamento indisponível */ }
 }
-let modoLista = ler('lista') === 'true';
+const MODOS_VISUALIZACAO = ['prateleiras', 'grade', 'lista'];
+let modoVisualizacao = MODOS_VISUALIZACAO.includes(ler('visualizacao')) ? ler('visualizacao')
+  : ler('lista') === 'true' ? 'lista' : 'prateleiras';
 
 function notificar(texto) {
   const janela = [...document.querySelectorAll('dialog[open]')].pop();
@@ -275,35 +277,51 @@ function criar(tag, classe, texto) {
   return el;
 }
 
+function imagemCapa(url) {
+  const img = criar('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.referrerPolicy = 'no-referrer';
+  img.onerror = () => img.remove();
+  img.src = url;
+  return img;
+}
+
+// Capa do cartão: clicar abre a página da obra; o botão ▶ começa a assistir direto.
+function criarCapa(m, arquivos = m.arquivos ?? []) {
+  const capa = criar('div', 'capa');
+  const icone = criar('span', 'capa-icone', ICONES_TIPO[m.tipo]);
+  icone.setAttribute('aria-hidden', 'true');
+  capa.append(icone);
+  if (m.capaUrl) capa.append(imagemCapa(m.capaUrl));
+  const abrir = criar('button', 'capa-abrir');
+  abrir.setAttribute('aria-label', 'Ver detalhes de ' + m.titulo);
+  abrir.onclick = () => abrirObra(m);
+  capa.append(abrir);
+  if (arquivos.length) {
+    const play = criar('button', 'play-capa', '▶');
+    play.setAttribute('aria-label', 'Assistir ' + m.titulo);
+    play.title = 'Assistir';
+    play.onclick = () => continuarItem(m);
+    capa.append(play);
+  }
+  return capa;
+}
+
 function criarCartao(m) {
   const cartao = criar('article', 'cartao');
   cartao.dataset.id = m.id;
   const arquivos = m.arquivos ?? [];
 
   cartao.dataset.tipo = m.tipo;
-  const capa = criar(arquivos.length ? 'button' : 'div', 'capa');
-  const icone = criar('span', 'capa-icone', ICONES_TIPO[m.tipo]);
-  icone.setAttribute('aria-hidden', 'true');
-  capa.append(icone);
-  if (m.capaUrl) {
-    const img = criar('img');
-    img.alt = '';
-    img.loading = 'lazy';
-    img.referrerPolicy = 'no-referrer';
-    img.onerror = () => img.remove();
-    img.src = m.capaUrl;
-    capa.append(img);
-  }
-  if (arquivos.length) {
-    capa.setAttribute('aria-label', 'Assistir ' + m.titulo);
-    capa.onclick = () => abrirPlayerItem(m);
-    const play = criar('span', 'play-capa', '▶');
-    play.setAttribute('aria-hidden', 'true');
-    capa.append(play);
-  }
+  const capa = criarCapa(m, arquivos);
 
   const info = criar('div', 'info');
-  info.append(criar('h3', '', m.titulo));
+  const titulo = criar('h3');
+  const link = criar('button', 'titulo-link', m.titulo);
+  link.onclick = () => abrirObra(m);
+  titulo.append(link);
+  info.append(titulo);
 
   const etiquetas = criar('div', 'etiquetas');
   etiquetas.append(
@@ -389,16 +407,171 @@ function renderizarPainel() {
   }));
   estatisticas.hidden = false;
 
-  const recentes = visiveis.filter((item) => item.status === 'assistindo').sort(maisRecente).slice(0, 4);
-  $('#continuar').hidden = !recentes.length;
-  $('#recentes').replaceChildren(...recentes.map((item) => {
-    const assistivel = item.arquivos?.length;
+  // "Continuar assistindo": a obra mais recente ganha destaque grande; as outras ficam embaixo.
+  const assistindo = visiveis.filter((item) => item.status === 'assistindo').sort(maisRecente);
+  $('#continuar').hidden = !assistindo.length;
+  const [principal, ...outros] = assistindo;
+  $('#destaque').replaceChildren(...(principal ? [criarDestaque(principal)] : []));
+  $('#recentes').replaceChildren(...outros.slice(0, 6).map((item) => {
     const botao = criar('button', 'btn retoma');
-    const detalhe = assistivel ? '▶ Assistir' : 'Editar mídia';
-    const episodio = item.tipo !== 'filme' && item.episodioAtual ? ' · Ep. ' + item.episodioAtual + ' visto' : '';
-    botao.append(criar('strong', '', item.titulo), criar('span', 'detalhe', detalhe + episodio));
-    botao.onclick = () => assistivel ? abrirPlayerItem(item) : abrirFormulario(item);
+    botao.dataset.tipo = item.tipo;
+    const textos = criar('span', 'retoma-texto');
+    textos.append(criar('strong', '', item.titulo), criar('span', 'detalhe', textoProximo(item)));
+    botao.append(miniCapa(item), textos);
+    botao.onclick = () => item.arquivos?.length ? continuarItem(item) : abrirObra(item);
     return botao;
+  }));
+}
+
+// Próximo episódio sugerido: o primeiro que ainda não foi visto (ou o primeiro, se já viu todos).
+function proximoEpisodio(m) {
+  const fila = [...(m.arquivos ?? [])].sort(ordemNatural);
+  const vistos = m.episodioAtual ?? 0;
+  const indice = m.tipo === 'filme' || vistos >= fila.length ? 0 : vistos;
+  return { fila, indice, caminho: fila[indice] ?? null };
+}
+
+function formatarTempo(segundos) {
+  const s = Math.max(0, Math.floor(segundos));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60));
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+}
+
+const posicaoSalva = (caminho) => Number(ler(chavePosicao(caminho))) || 0;
+
+function textoProximo(m) {
+  if (!m.arquivos?.length) return 'Sem vídeos ligados';
+  const { fila, indice, caminho } = proximoEpisodio(m);
+  const parou = posicaoSalva(caminho);
+  const onde = parou > 5 ? ` · parou em ${formatarTempo(parou)}` : '';
+  if (m.tipo === 'filme' || fila.length === 1) return (parou > 5 ? '▶ Continuar' : '▶ Assistir') + onde;
+  return `▶ Ep. ${indice + 1} de ${m.totalEpisodios ?? fila.length}` + onde;
+}
+
+function rotuloContinuar(m) {
+  const { fila, indice, caminho } = proximoEpisodio(m);
+  const parou = posicaoSalva(caminho);
+  if (m.tipo === 'filme' || fila.length === 1) return parou > 5 ? `▶ Continuar de ${formatarTempo(parou)}` : '▶ Assistir';
+  const viuTudo = (m.episodioAtual ?? 0) >= fila.length;
+  const comeco = viuTudo && parou <= 5 ? '▶ Rever ep. '
+    : !(m.episodioAtual ?? 0) && parou <= 5 ? '▶ Começar ep. ' : '▶ Continuar ep. ';
+  return comeco + (indice + 1) + (parou > 5 ? ` (de ${formatarTempo(parou)})` : '');
+}
+
+function criarDestaque(m) {
+  const bloco = criar('article', 'destaque-cartao');
+  bloco.dataset.tipo = m.tipo;
+  if (m.capaUrl) {
+    const fundo = criar('div', 'destaque-fundo');
+    fundo.setAttribute('aria-hidden', 'true');
+    fundo.append(imagemCapa(m.capaUrl));
+    bloco.append(fundo);
+  }
+  const capa = criarCapa(m);
+  capa.classList.add('destaque-capa');
+  const info = criar('div', 'destaque-info');
+  info.append(criar('span', 'destaque-rotulo', NOMES_TIPO[m.tipo] + (m.nota ? ' · ★ ' + m.nota : '')));
+  info.append(criar('h3', 'destaque-titulo', m.titulo));
+  if (m.tipo !== 'filme') {
+    const total = m.totalEpisodios ?? (m.arquivos?.length || null);
+    const vistos = m.episodioAtual ?? 0;
+    info.append(criar('span', 'detalhe', total ? `${vistos} de ${total} episódios vistos` : `${vistos} episódio(s) visto(s)`));
+    if (total) {
+      const barra = criar('div', 'progresso');
+      const cheio = criar('div');
+      cheio.style.width = Math.min(100, (vistos / total) * 100) + '%';
+      barra.append(cheio);
+      info.append(barra);
+    }
+  }
+  const botoes = criar('div', 'linha');
+  if (m.arquivos?.length) {
+    const continuar = criar('button', 'btn primario', rotuloContinuar(m));
+    continuar.onclick = () => continuarItem(m);
+    botoes.append(continuar);
+  }
+  const detalhes = criar('button', 'btn', 'Detalhes');
+  detalhes.onclick = () => abrirObra(m);
+  botoes.append(detalhes);
+  info.append(botoes);
+  bloco.append(capa, info);
+  return bloco;
+}
+
+// Abre o player já tocando o próximo episódio (sem passar pela lista de episódios).
+function continuarItem(m, indice = null) {
+  if (!m.arquivos?.length) return abrirObra(m);
+  abrirPlayerItem(m);
+  if (!tocando) return;
+  if (indice !== null) tocar(indice);
+  else if (tocando.escolhendo) tocar(tocando.indice);
+}
+
+// ---------- Prateleiras (fileiras por categoria, como num streaming) ----------
+
+function criarCartaoPequeno(m) {
+  const cartao = criar('article', 'cartao pequeno');
+  cartao.dataset.id = m.id;
+  cartao.dataset.tipo = m.tipo;
+  const info = criar('div', 'info');
+  const link = criar('button', 'titulo-link', m.titulo);
+  link.onclick = () => abrirObra(m);
+  const titulo = criar('h3');
+  titulo.append(link);
+  const partes = [statusIcones[m.status] + ' ' + NOMES_STATUS[m.status]];
+  if (m.nota) partes.push('★ ' + m.nota);
+  info.append(titulo, criar('span', 'detalhe', partes.join(' · ')));
+  if (m.tipo !== 'filme' && m.totalEpisodios) {
+    const barra = criar('div', 'progresso');
+    const cheio = criar('div');
+    cheio.style.width = progresso(m) * 100 + '%';
+    barra.append(cheio);
+    info.append(barra);
+  }
+  cartao.append(criarCapa(m), info);
+  return cartao;
+}
+
+function renderizarPrateleiras(itens) {
+  const fileiras = [];
+  const adicionar = (titulo, obras, verTodos = null) => { if (obras.length) fileiras.push({ titulo, obras, verTodos }); };
+  const porStatus = (status) => itens.filter((m) => m.status === status).sort(maisRecente);
+  const verStatus = (status) => () => { filtroStatus.value = status; renderizar(); };
+
+  adicionar('▶ Assistindo', porStatus('assistindo'), verStatus('assistindo'));
+  adicionar('◷ Quero ver', porStatus('quero_ver'), verStatus('quero_ver'));
+  adicionar('★ Maiores notas', itens.filter((m) => m.nota != null).sort((a, b) => b.nota - a.nota).slice(0, 20));
+  adicionar('✨ Adicionados recentemente',
+    [...itens].sort((a, b) => (b.criadoEm ?? '').localeCompare(a.criadoEm ?? '')).slice(0, 20));
+
+  // Uma fileira por gênero (os que têm pelo menos 2 obras, dos mais comuns para os menos).
+  const contagem = new Map();
+  for (const m of itens) for (const g of m.generos ?? []) contagem.set(g, (contagem.get(g) ?? 0) + 1);
+  const generos = [...contagem].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || ordemNatural(a[0], b[0])).slice(0, 10);
+  for (const [genero] of generos) {
+    adicionar(genero, itens.filter((m) => (m.generos ?? []).includes(genero)),
+      () => { filtroGenero.value = genero; renderizar(); });
+  }
+  adicionar('✓ Concluídos', porStatus('concluido'), verStatus('concluido'));
+  adicionar('⊘ Abandonados', porStatus('abandonado'), verStatus('abandonado'));
+
+  $('#prateleiras').replaceChildren(...fileiras.map(({ titulo, obras, verTodos }) => {
+    const secao = criar('section', 'prateleira');
+    const topo = criar('header', 'prateleira-topo');
+    const h3 = criar('h3', '', titulo);
+    h3.append(criar('span', 'detalhe', ' ' + obras.length));
+    topo.append(h3);
+    if (verTodos) {
+      const ver = criar('button', 'btn pequeno', 'Ver todos');
+      ver.onclick = verTodos;
+      topo.append(ver);
+    }
+    const fileira = criar('div', 'fileira');
+    fileira.append(...obras.map(criarCartaoPequeno));
+    secao.append(topo, fileira);
+    return secao;
   }));
 }
 
@@ -420,7 +593,15 @@ function renderizar() {
   const cartao = foco?.closest('.cartao');
   const indiceBotao = cartao ? [...cartao.querySelectorAll('button')].indexOf(foco) : -1;
   const itens = itensFiltrados();
-  lista.replaceChildren(...itens.map(criarCartao));
+  // Prateleiras só sem busca/filtros; com filtro, volta para a grade (fica mais fácil de achar).
+  const filtrando = Boolean(busca.value.trim() || filtroTipo.value || filtroStatus.value || filtroGenero.value);
+  const comPrateleiras = modoVisualizacao === 'prateleiras' && !filtrando && itens.length > 0;
+  lista.classList.toggle('modo-lista', modoVisualizacao === 'lista');
+  lista.hidden = comPrateleiras;
+  $('#prateleiras').hidden = !comPrateleiras;
+  lista.replaceChildren(...(comPrateleiras ? [] : itens.map(criarCartao)));
+  if (comPrateleiras) renderizarPrateleiras(itens);
+  else $('#prateleiras').replaceChildren();
   const total = midiasVisiveis().length;
   contador.textContent = itens.length + ' de ' + total + (total === 1 ? ' item' : ' itens');
   $('#estado-vazio').hidden = itens.length > 0;
@@ -430,6 +611,7 @@ function renderizar() {
   acao.textContent = total ? 'Limpar filtros' : 'Adicionar mídia';
   acao.disabled = !midias.length && offline;
   renderizarPainel();
+  if (dialogoObra.open) renderizarObra();
   if (indiceBotao >= 0 && !document.querySelector('dialog[open]')) {
     const novo = [...lista.children].find((el) => el.dataset.id === cartao.dataset.id);
     const destino = novo?.querySelectorAll('button')[indiceBotao] || busca;
@@ -536,6 +718,8 @@ async function abrirFormulario(m = null, preencher = {}) {
   form.episodioAtual.value = dados.episodioAtual ?? '';
   form.totalEpisodios.value = dados.totalEpisodios ?? '';
   form.capaUrl.value = dados.capaUrl ?? '';
+  form.anotacao.value = dados.anotacao ?? '';
+  $('#capa-resultados').hidden = true;
   selecionados = new Set(dados.arquivos ?? []);
   generosSelecionados = new Set(dados.generos ?? []);
   $('#genero-novo').value = '';
@@ -560,6 +744,7 @@ function dadosDoFormulario() {
     capaUrl: form.capaUrl.value,
     generos: [...generosSelecionados].sort(ordemNatural),
     arquivos,
+    anotacao: form.anotacao.value,
   };
   // Se for série/anime com vários vídeos e o total estiver vazio, usa a quantidade de vídeos.
   if (dados.tipo !== 'filme' && !dados.totalEpisodios && arquivos.length > 1) {
@@ -669,6 +854,103 @@ function guardarPosicao() {
   guardar(tocando.chave, String(video.currentTime));
 }
 
+// ---------- Tempo assistido (para as Estatísticas) ----------
+// Conta só o tempo em que o vídeo realmente tocou (pular para frente não conta).
+
+let tempoAnterior = null;
+let segundosAcumulados = 0;
+let contextoAssistindo = null; // de qual obra é o vídeo que está tocando
+
+const doisDigitos = (n) => String(n).padStart(2, '0');
+const dataLocal = (d = new Date()) => `${d.getFullYear()}-${doisDigitos(d.getMonth() + 1)}-${doisDigitos(d.getDate())}`;
+
+function contextoDoVideo(item, caminho) {
+  const m = item ?? midias.find((x) => (x.arquivos ?? []).includes(caminho));
+  if (m) return { chave: m.id, hentai: m.tipo === 'hentai' };
+  const hentai = /hentai/i.test(caminho);
+  return { chave: hentai ? '_avulso_h' : '_avulso', hentai };
+}
+
+function enviarHistorico({ episodio = false, beacon = false } = {}) {
+  const contexto = contextoAssistindo;
+  const segundos = Math.min(7200, Math.round(segundosAcumulados * 10) / 10);
+  segundosAcumulados = 0;
+  if (!contexto || (segundos < 1 && !episodio)) return;
+  const corpo = { data: dataLocal(), chave: contexto.chave, segundos, episodios: episodio ? 1 : 0, hentai: contexto.hentai };
+  if (beacon && navigator.sendBeacon) {
+    navigator.sendBeacon('/api/historico', new Blob([JSON.stringify(corpo)], { type: 'application/json' }));
+  } else {
+    api('POST', '/api/historico', corpo).catch(() => {});
+  }
+}
+
+video.addEventListener('timeupdate', () => {
+  if (!restaurado || !contextoAssistindo) return;
+  const agora = video.currentTime;
+  if (tempoAnterior !== null) {
+    const passo = agora - tempoAnterior;
+    if (passo > 0 && passo < 3) segundosAcumulados += passo;
+  }
+  tempoAnterior = agora;
+  if (segundosAcumulados >= 60) enviarHistorico();
+  atualizarPularAbertura();
+});
+video.addEventListener('seeking', () => { tempoAnterior = null; });
+video.addEventListener('pause', () => enviarHistorico());
+window.addEventListener('pagehide', () => enviarHistorico({ beacon: true }));
+
+// ---------- Pular abertura ----------
+
+const ABERTURA_SEGUNDOS = 90;
+function podePularAbertura() {
+  return Boolean(tocando && !tocando.escolhendo && tocando.item?.tipo !== 'filme' && tocando.fila.length > 1
+    && Number.isFinite(video.duration) && video.duration > 5 * 60 && video.currentTime >= 2 && video.currentTime < 180);
+}
+function atualizarPularAbertura() {
+  const mostrar = podePularAbertura();
+  if ($('#pular-abertura').hidden === mostrar) $('#pular-abertura').hidden = !mostrar;
+}
+function pularAbertura() {
+  if (!Number.isFinite(video.duration)) return;
+  video.currentTime = Math.min(video.duration - 1, video.currentTime + ABERTURA_SEGUNDOS);
+  $('#pular-abertura').hidden = true;
+}
+$('#pular-abertura').onclick = pularAbertura;
+
+// ---------- Modo cinema ----------
+// O player ocupa a tela toda e os botões somem quando o mouse fica parado.
+
+let timerOcioso;
+const emCinema = () => player.classList.contains('cinema');
+function mudarCinema(ligar = !emCinema()) {
+  player.classList.toggle('cinema', ligar);
+  const botao = $('#player-cinema');
+  botao.setAttribute('aria-pressed', String(ligar));
+  botao.textContent = ligar ? '🎬 Sair do cinema' : '🎬 Modo cinema';
+  acordarPlayer();
+}
+function acordarPlayer() {
+  player.classList.remove('ocioso');
+  clearTimeout(timerOcioso);
+  if (emCinema()) {
+    timerOcioso = setTimeout(() => {
+      if (emCinema() && !video.paused && !tocando?.escolhendo) player.classList.add('ocioso');
+    }, 2500);
+  }
+}
+$('#player-cinema').onclick = () => mudarCinema();
+player.addEventListener('mousemove', acordarPlayer);
+player.addEventListener('keydown', acordarPlayer);
+video.addEventListener('pause', acordarPlayer);
+video.addEventListener('play', acordarPlayer);
+// Esc no modo cinema primeiro sai do modo cinema; o segundo Esc fecha o player.
+player.addEventListener('cancel', (evento) => {
+  if (emCinema()) {
+    evento.preventDefault();
+    mudarCinema(false);
+  }
+});
+
 // aoTerminar e prefixo são usados pela playlist (para passar à próxima obra e mostrar onde está).
 function abrirPlayerItem(m, { aoTerminar = null, prefixo = '' } = {}) {
   const fila = [...(m.arquivos ?? [])].sort(ordemNatural);
@@ -687,6 +969,7 @@ function abrirPlayerItem(m, { aoTerminar = null, prefixo = '' } = {}) {
 function abrirPlayer({ item = null, fila, indice = 0, titulo, aoTerminar = null }) {
   if (player.open) { // trocando de item sem fechar o player (playlist)
     guardarPosicao();
+    enviarHistorico();
     limparContagem();
     restaurado = false;
   }
@@ -728,11 +1011,15 @@ function mostrarEscolha() {
 function tocar(indice) {
   if (!tocando || indice < 0 || indice >= tocando.fila.length) return;
   guardarPosicao();
+  enviarHistorico();
   limparContagem();
   mostrarModoEscolha(false);
   tocando.indice = indice;
   const caminho = tocando.fila[indice];
   tocando.chave = chavePosicao(caminho);
+  contextoAssistindo = contextoDoVideo(tocando.item, caminho);
+  tempoAnterior = null;
+  $('#pular-abertura').hidden = true;
   restaurado = false;
   ultimoSegundo = -1;
   $('#player-erro').hidden = true;
@@ -774,6 +1061,9 @@ function renderizarListaPlayer() {
 
 video.addEventListener('loadedmetadata', () => {
   if (!tocando) return;
+  if (Number.isFinite(video.duration) && video.duration > 0 && tocando.fila[tocando.indice]) {
+    guardar('duracao:' + tocando.fila[tocando.indice], String(Math.round(video.duration)));
+  }
   const posicao = Number(ler(tocando.chave));
   if (posicao > 0 && posicao < video.duration - 1) video.currentTime = posicao;
   restaurado = true;
@@ -794,6 +1084,7 @@ video.addEventListener('ended', () => {
   if (!sessao || !player.open) return;
   const indice = sessao.indice;
   guardar(sessao.chave, '0');
+  enviarHistorico({ episodio: true });
   if (sessao.item) {
     atualizarItem(sessao.item, (atual) => mudancasAoAssistir(atual, indice + 1))
       .then(() => { if (tocando === sessao && player.open) renderizarListaPlayer(); })
@@ -831,7 +1122,11 @@ video.addEventListener('error', () => {
 
 function limparPlayer() {
   guardarPosicao();
+  enviarHistorico();
+  contextoAssistindo = null;
   limparContagem();
+  mudarCinema(false);
+  $('#pular-abertura').hidden = true;
   tocando = null;
   restaurado = false;
   video.pause();
@@ -839,7 +1134,11 @@ function limparPlayer() {
   video.load();
 }
 $('#player-fechar').onclick = () => player.close();
-player.addEventListener('close', () => { if (!player.open) limparPlayer(); });
+player.addEventListener('close', () => {
+  if (player.open) return;
+  limparPlayer();
+  renderizar(); // atualiza "parou em" e o destaque de continuar assistindo
+});
 $('#cancelar-proximo').onclick = () => {
   limparContagem();
   $('#player-proximo').focus();
@@ -855,6 +1154,94 @@ function formatarTamanho(bytes) {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+// ---------- Miniaturas e durações dos vídeos ----------
+// Um <video> escondido abre cada arquivo, um de cada vez: lê a duração e, para a Galeria,
+// tira uma "foto" de um quadro, que fica guardada no servidor (data/miniaturas).
+
+const sonda = document.createElement('video');
+sonda.muted = true;
+sonda.preload = 'metadata';
+const filaSonda = [];
+const jaPedidos = new Set();
+let sondando = false;
+
+function pedirSonda(caminho, { miniatura = false, aoTerminar = null } = {}) {
+  const chave = (miniatura ? 'mini:' : 'dur:') + caminho;
+  if (jaPedidos.has(chave)) return;
+  jaPedidos.add(chave);
+  filaSonda.push({ caminho, miniatura, aoTerminar });
+  proximaSonda();
+}
+
+function proximaSonda() {
+  if (sondando || !filaSonda.length) return;
+  sondando = true;
+  const { caminho, miniatura, aoTerminar } = filaSonda.shift();
+  let feito = false;
+  const terminar = (resultado = null) => {
+    if (feito) return;
+    feito = true;
+    clearTimeout(limite);
+    sonda.onloadedmetadata = sonda.onseeked = sonda.onerror = null;
+    sonda.removeAttribute('src');
+    sonda.load();
+    sondando = false;
+    if (aoTerminar) aoTerminar(resultado);
+    proximaSonda();
+  };
+  const limite = setTimeout(() => terminar(), 15000);
+  sonda.onerror = () => terminar();
+  sonda.onloadedmetadata = () => {
+    const duracao = sonda.duration;
+    if (Number.isFinite(duracao) && duracao > 0) guardar('duracao:' + caminho, String(Math.round(duracao)));
+    if (!miniatura) return terminar(duracao);
+    // Um quadro a 15% do vídeo (no máximo 1min30), para fugir da tela preta do começo.
+    sonda.currentTime = Number.isFinite(duracao) && duracao > 0 ? Math.min(90, duracao * 0.15) : 1;
+  };
+  sonda.onseeked = () => {
+    try {
+      const largura = 256;
+      const altura = Math.round(largura * (sonda.videoHeight / sonda.videoWidth || 9 / 16));
+      const canvas = document.createElement('canvas');
+      canvas.width = largura;
+      canvas.height = altura;
+      canvas.getContext('2d').drawImage(sonda, 0, 0, largura, altura);
+      const imagem = canvas.toDataURL('image/jpeg', 0.72);
+      api('POST', '/api/miniaturas', { caminho, imagem }).catch(() => {});
+      terminar(imagem);
+    } catch {
+      terminar();
+    }
+  };
+  sonda.src = urlVideo(caminho);
+}
+
+function criarMiniatura(caminho) {
+  const caixa = criar('span', 'miniatura');
+  caixa.setAttribute('aria-hidden', 'true');
+  caixa.append(criar('span', '', '🎞️'));
+  const img = criar('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => {
+    img.remove();
+    // Ainda não tem miniatura: gera agora (só para os vídeos que aparecem na tela).
+    pedirSonda(caminho, {
+      miniatura: true,
+      aoTerminar: (imagem) => {
+        if (!imagem || !caixa.isConnected) return;
+        const nova = criar('img');
+        nova.alt = '';
+        nova.src = imagem;
+        caixa.append(nova);
+      },
+    });
+  };
+  img.src = '/miniatura?c=' + encodeURIComponent(caminho);
+  caixa.append(img);
+  return caixa;
 }
 
 function renderizarGaleria() {
@@ -918,7 +1305,9 @@ function renderizarGaleria() {
       const tocar1 = criar('button', 'btn pequeno', '▶');
       tocar1.setAttribute('aria-label', 'Assistir ' + v.nome);
       tocar1.onclick = () => abrirPlayer({ fila: [v.caminho], titulo: v.nome });
-      li.append(tocar1, criar('span', 'nome-video', v.nome), criar('span', 'detalhe', formatarTamanho(v.tamanho)));
+      const duracao = Number(ler('duracao:' + v.caminho));
+      const detalhes = formatarTamanho(v.tamanho) + (duracao ? ' · ' + formatarTempo(duracao) : '');
+      li.append(tocar1, criarMiniatura(v.caminho), criar('span', 'nome-video', v.nome), criar('span', 'detalhe', detalhes));
       const m = vinculos.get(v.caminho);
       if (m) li.append(criar('span', 'etiqueta', `em: ${m.titulo}`));
       const paraPlaylist = criar('button', 'btn pequeno', '≡ +');
@@ -1475,10 +1864,380 @@ function atualizarTudoHentai() {
   if (dialogoConfig.open) renderizarConfig();
   if (galeria.open) renderizarGaleria();
   if (dialogoPlaylists.open) renderizarPlaylists();
+  if (dialogoEstatisticas.open) abrirEstatisticas();
 }
 
+// ---------- Página da obra ----------
+
+const dialogoObra = $('#obra');
+let obraAbertaId = null;
+const atualizarObraDepois = aposDigitar(() => { if (dialogoObra.open) renderizarObra(); }, 200);
+
+function abrirObra(m) {
+  obraAbertaId = m.id;
+  $('#obra-anotacao').value = m.anotacao ?? '';
+  $('#obra-anotacao-status').textContent = '';
+  renderizarObra();
+  if (!dialogoObra.open) dialogoObra.showModal();
+  dialogoObra.scrollTop = 0;
+}
+
+function renderizarObra() {
+  const m = midias.find((x) => x.id === obraAbertaId);
+  if (!m || !midiaVisivel(m)) {
+    if (dialogoObra.open) dialogoObra.close();
+    return;
+  }
+  dialogoObra.dataset.tipo = m.tipo;
+  dialogoObra.querySelector('.obra-fundo').replaceChildren(...(m.capaUrl ? [imagemCapa(m.capaUrl)] : []));
+  const icone = criar('span', 'capa-icone', ICONES_TIPO[m.tipo]);
+  $('#obra-capa').replaceChildren(icone, ...(m.capaUrl ? [imagemCapa(m.capaUrl)] : []));
+  $('#obra-titulo').textContent = m.titulo;
+
+  const etiquetas = [
+    criar('span', `etiqueta tipo-${m.tipo}`, NOMES_TIPO[m.tipo]),
+    criar('span', `etiqueta st-${m.status}`, statusIcones[m.status] + ' ' + NOMES_STATUS[m.status]),
+  ];
+  const nota = criar('span', m.nota ? 'nota' : 'etiqueta', m.nota ? '★ ' + m.nota + '/100' : 'Sem nota');
+  if (m.nota) nota.style.backgroundColor = 'hsl(' + Math.round(m.nota * 1.2) + ' 66% 76%)';
+  etiquetas.push(nota);
+  $('#obra-etiquetas').replaceChildren(...etiquetas);
+  $('#obra-generos').replaceChildren(...(m.generos ?? []).map((g) => criar('span', 'etiqueta genero', g)));
+
+  const fila = [...(m.arquivos ?? [])].sort(ordemNatural);
+  const vistos = m.episodioAtual ?? 0;
+  const total = m.totalEpisodios ?? (fila.length || null);
+  const barra = $('#obra-progresso');
+  if (m.tipo === 'filme') {
+    $('#obra-progresso-texto').textContent = m.status === 'concluido' ? '✓ Já assistido' : '';
+    barra.hidden = true;
+  } else {
+    $('#obra-progresso-texto').textContent = total ? `${vistos} de ${total} episódios vistos` : `${vistos} episódio(s) visto(s)`;
+    barra.hidden = !total;
+    barra.firstElementChild.style.width = progresso(m) * 100 + '%';
+  }
+
+  // Botões
+  const botoes = [];
+  if (fila.length) {
+    const continuar = criar('button', 'btn primario', rotuloContinuar(m));
+    continuar.onclick = () => continuarItem(m);
+    botoes.push(continuar);
+  }
+  if (m.tipo !== 'filme' && m.status !== 'concluido' && (m.totalEpisodios === null || vistos < m.totalEpisodios)) {
+    const mais = criar('button', 'btn', '+1 ep');
+    mais.title = 'Marcar próximo episódio como visto';
+    mais.onclick = () => avancarEpisodio(m);
+    botoes.push(mais);
+  }
+  const paraPlaylist = criar('button', 'btn', '≡ Playlist');
+  paraPlaylist.onclick = () => abrirAdicionarPlaylist([itemObra(m)], m.titulo);
+  const editar = criar('button', 'btn', 'Editar');
+  editar.onclick = () => abrirFormulario(m);
+  const remover = criar('button', 'btn perigo', 'Remover');
+  remover.onclick = () => removerItem(m);
+  botoes.push(paraPlaylist, editar, remover);
+  $('#obra-botoes').replaceChildren(...botoes);
+
+  // Episódios
+  const sugerido = proximoEpisodio(m).indice;
+  $('#obra-episodios-titulo').textContent = m.tipo === 'filme'
+    ? (fila.length > 1 ? `Vídeos (${fila.length})` : 'Vídeo')
+    : `Episódios (${fila.length})`;
+  const existentes = new Set(videos.map((v) => v.caminho));
+  const lista = $('#obra-episodios');
+  if (!fila.length) {
+    lista.replaceChildren(criar('li', 'detalhe', 'Nenhum vídeo ligado a esta obra. Clique em "Editar" e marque os vídeos do PC.'));
+    return;
+  }
+  lista.replaceChildren(...fila.map((caminho, i) => {
+    const li = criar('li');
+    const visto = m.tipo === 'filme' ? m.status === 'concluido' : i < vistos;
+    if (visto) li.classList.add('visto');
+    if (i === sugerido && m.status !== 'concluido') li.classList.add('sugerido');
+    const tocarEp = criar('button', 'btn pequeno ep-tocar', '▶');
+    tocarEp.setAttribute('aria-label', 'Assistir ' + nomeArquivo(caminho));
+    tocarEp.onclick = () => continuarItem(m, i);
+    const numero = criar('span', 'numero', String(i + 1));
+    const nome = criar('span', 'nome-video', nomeArquivo(caminho));
+    nome.title = caminho;
+    const duracao = Number(ler('duracao:' + caminho)) || 0;
+    if (!duracao) pedirSonda(caminho, { aoTerminar: atualizarObraDepois });
+    const parou = posicaoSalva(caminho);
+    let estado = '';
+    if (visto) estado = '✓ Visto';
+    else if (parou > 5) estado = `Parou em ${formatarTempo(parou)}` + (duracao ? ` de ${formatarTempo(duracao)}` : '');
+    else if (duracao) estado = formatarTempo(duracao);
+    if (videos.length && !existentes.has(caminho)) estado = 'Arquivo não encontrado';
+    const textos = criar('span', 'ep-textos');
+    textos.append(nome, criar('span', 'detalhe', estado));
+    if (!visto && parou > 5 && duracao) {
+      const mini = criar('div', 'progresso');
+      const cheio = criar('div');
+      cheio.style.width = Math.min(100, (parou / duracao) * 100) + '%';
+      mini.append(cheio);
+      textos.append(mini);
+    }
+    li.append(numero, tocarEp, textos);
+    if (m.tipo !== 'filme') {
+      const marcar = criar('button', 'btn pequeno', visto ? 'Desmarcar' : '✓ Visto');
+      marcar.title = visto ? 'Marcar este e os seguintes como não vistos' : 'Marcar até este episódio como visto';
+      marcar.onclick = () => marcarVistoAte(m, i, !visto);
+      li.append(marcar);
+    }
+    return li;
+  }));
+}
+
+async function marcarVistoAte(m, indice, visto) {
+  try {
+    await atualizarItem(m, (atual) => {
+      if (visto) return { ...mudancasAoAssistir(atual, indice + 1), episodioAtual: indice + 1 };
+      return { episodioAtual: indice, status: atual.status === 'concluido' ? 'assistindo' : atual.status };
+    });
+  } catch (err) {
+    notificar('Erro ao atualizar: ' + err.message);
+  }
+}
+
+$('#obra-fechar').onclick = () => dialogoObra.close();
+dialogoObra.addEventListener('close', () => { obraAbertaId = null; });
+$('#obra-anotacao').addEventListener('change', async (evento) => {
+  const m = midias.find((x) => x.id === obraAbertaId);
+  if (!m) return;
+  const texto = evento.target.value;
+  try {
+    await atualizarItem(m, (atual) => (atual.anotacao ?? '') === texto.trim() ? null : { anotacao: texto });
+    $('#obra-anotacao-status').textContent = 'Anotação salva ✓';
+  } catch (err) {
+    $('#obra-anotacao-status').textContent = 'Não foi possível salvar: ' + err.message;
+  }
+});
+
+// ---------- Buscar capa na internet (só quando a pessoa clica) ----------
+// Animes, hentais e filmes de anime: AniList. Séries: TVmaze (as duas são gratuitas e sem cadastro).
+// Só o título digitado é enviado para esses sites.
+
+async function buscarAnilist(titulo, adulto, soFilmes = false) {
+  const consulta = `query ($q: String, $adulto: Boolean) {
+    Page(perPage: 8) { media(search: $q, type: ANIME, isAdult: $adulto${soFilmes ? ', format: MOVIE' : ''}) {
+      title { romaji english } coverImage { extraLarge large } episodes seasonYear } } }`;
+  const resp = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query: consulta, variables: { q: titulo, adulto } }),
+  });
+  if (!resp.ok) throw new Error('AniList respondeu ' + resp.status);
+  const dados = await resp.json();
+  return (dados.data?.Page?.media ?? []).map((x) => ({
+    titulo: x.title.english || x.title.romaji, ano: x.seasonYear, episodios: x.episodes,
+    capa: x.coverImage.extraLarge || x.coverImage.large, fonte: 'AniList',
+  }));
+}
+
+async function buscarTvmaze(titulo) {
+  const resp = await fetch('https://api.tvmaze.com/search/shows?q=' + encodeURIComponent(titulo));
+  if (!resp.ok) throw new Error('TVmaze respondeu ' + resp.status);
+  return (await resp.json()).filter((x) => x.show?.image).slice(0, 8).map(({ show }) => ({
+    titulo: show.name, ano: show.premiered?.slice(0, 4), capa: show.image.original || show.image.medium, fonte: 'TVmaze',
+  }));
+}
+
+async function buscarCapa() {
+  const titulo = form.titulo.value.trim();
+  const caixa = $('#capa-resultados');
+  const status = $('#capa-status');
+  const opcoes = $('#capa-opcoes');
+  caixa.hidden = false;
+  opcoes.replaceChildren();
+  if (!titulo) {
+    status.textContent = 'Digite o título primeiro.';
+    form.titulo.focus();
+    return;
+  }
+  const botao = $('#buscar-capa');
+  botao.disabled = true;
+  status.textContent = `Procurando capas para “${titulo}”…`;
+  const tipo = form.tipo.value;
+  const buscas = tipo === 'serie' ? [buscarTvmaze(titulo)]
+    : tipo === 'filme' ? [buscarAnilist(titulo, false, true)]
+      : [buscarAnilist(titulo, tipo === 'hentai')];
+  const respostas = await Promise.allSettled(buscas);
+  botao.disabled = false;
+  if (!caixa.isConnected || !dialogo.open) return;
+  const resultados = respostas.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  if (!resultados.length) {
+    status.textContent = respostas.every((r) => r.status === 'rejected')
+      ? 'Não foi possível buscar agora (sem internet?). Você ainda pode colar a URL de uma imagem.'
+      : tipo === 'filme'
+        ? 'Nenhuma capa encontrada. A busca de filmes só acha filmes de anime; para outros filmes, cole a URL de uma imagem.'
+        : 'Nenhuma capa encontrada. Tente o título em inglês ou japonês.';
+    return;
+  }
+  status.textContent = 'Clique na capa certa (ela só é guardada quando você clicar em Salvar):';
+  opcoes.replaceChildren(...resultados.map((r) => {
+    const botaoCapa = criar('button', 'capa-opcao');
+    botaoCapa.type = 'button';
+    botaoCapa.title = `${r.titulo}${r.ano ? ' (' + r.ano + ')' : ''} · ${r.fonte}`;
+    botaoCapa.append(imagemCapa(r.capa), criar('span', 'capa-opcao-titulo', r.titulo + (r.ano ? ` (${r.ano})` : '')));
+    botaoCapa.onclick = () => {
+      form.capaUrl.value = r.capa;
+      if (tipo !== 'filme' && r.episodios && !form.totalEpisodios.value) form.totalEpisodios.value = r.episodios;
+      for (const outro of opcoes.children) outro.removeAttribute('aria-pressed');
+      botaoCapa.setAttribute('aria-pressed', 'true');
+      status.textContent = `Capa escolhida: ${r.titulo}. Clique em Salvar para guardar.`;
+    };
+    return botaoCapa;
+  }));
+}
+$('#buscar-capa').onclick = buscarCapa;
+
+// ---------- Estatísticas ----------
+
+const dialogoEstatisticas = $('#estatisticas-dialogo');
+
+function formatarHoras(segundos) {
+  if (segundos < 3600) return Math.round(segundos / 60) + ' min';
+  return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(segundos / 3600) + ' h';
+}
+
+function calcularEstatisticas(historico) {
+  const mostrar = mostrandoHentai();
+  const porId = new Map(midias.map((m) => [m.id, m]));
+  const porDia = new Map();
+  const porObra = new Map();
+  let totalSegundos = 0;
+  let totalEpisodios = 0;
+  for (const [data, itens] of Object.entries(historico.dias ?? {})) {
+    let s = 0;
+    let e = 0;
+    for (const [chave, valor] of Object.entries(itens)) {
+      if (!mostrar && (valor.h || porId.get(chave)?.tipo === 'hentai')) continue;
+      s += valor.s ?? 0;
+      e += valor.e ?? 0;
+      porObra.set(chave, (porObra.get(chave) ?? 0) + (valor.s ?? 0));
+    }
+    porDia.set(data, { s, e });
+    totalSegundos += s;
+    totalEpisodios += e;
+  }
+  // Sequência: dias seguidos com pelo menos 1 minuto assistido (até hoje ou ontem).
+  const dia = new Date();
+  if ((porDia.get(dataLocal(dia))?.s ?? 0) < 60) dia.setDate(dia.getDate() - 1);
+  let sequencia = 0;
+  while ((porDia.get(dataLocal(dia))?.s ?? 0) >= 60) {
+    sequencia++;
+    dia.setDate(dia.getDate() - 1);
+  }
+  // Gênero favorito: o que você mais assistiu; sem histórico, o mais comum na biblioteca.
+  const pesos = new Map();
+  for (const [chave, s] of porObra) for (const g of porId.get(chave)?.generos ?? []) pesos.set(g, (pesos.get(g) ?? 0) + s);
+  if (!pesos.size) for (const m of midiasVisiveis()) for (const g of m.generos ?? []) pesos.set(g, (pesos.get(g) ?? 0) + 1);
+  const generoFavorito = [...pesos].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const datas = [...porDia.keys()].filter((d) => porDia.get(d).s > 0 || porDia.get(d).e > 0).sort();
+  return { porDia, porObra, porId, totalSegundos, totalEpisodios, sequencia, generoFavorito, desde: datas[0] ?? null };
+}
+
+function renderizarEstatisticas(historico) {
+  const est = calcularEstatisticas(historico);
+  const hoje = est.porDia.get(dataLocal()) ?? { s: 0, e: 0 };
+  const visiveis = midiasVisiveis();
+  const notas = visiveis.map((m) => m.nota).filter((n) => n != null);
+  const media = notas.length ? Math.round(notas.reduce((a, b) => a + b, 0) / notas.length) : '—';
+
+  $('#estatisticas-desde').textContent = est.desde
+    ? `Contando desde ${new Date(est.desde + 'T12:00').toLocaleDateString('pt-BR')}. Só conta o que foi assistido pelo app.`
+    : 'Ainda não há nada registrado. Assista alguma coisa pelo app e volte aqui! (Só conta o que for assistido a partir de agora.)';
+
+  const cartoes = [
+    ['⏱', 'Tempo assistido', formatarHoras(est.totalSegundos)],
+    ['📅', 'Hoje', formatarHoras(hoje.s)],
+    ['🎞️', 'Vídeos até o fim', String(est.totalEpisodios)],
+    ['🔥', 'Sequência', est.sequencia + (est.sequencia === 1 ? ' dia' : ' dias')],
+    ['💖', 'Gênero favorito', est.generoFavorito ?? '—'],
+    ['★', 'Nota média', String(media)],
+  ];
+  $('#estatisticas-cartoes').replaceChildren(...cartoes.map(([icone, rotulo, valor]) => {
+    const bloco = criar('div', 'estat-cartao');
+    const i = criar('span', 'estat-icone', icone);
+    i.setAttribute('aria-hidden', 'true');
+    bloco.append(i, criar('strong', '', valor), criar('span', 'detalhe', rotulo));
+    return bloco;
+  }));
+
+  // Gráfico dos últimos 7 dias
+  const dias = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    dias.push({ d, s: est.porDia.get(dataLocal(d))?.s ?? 0 });
+  }
+  const maximo = Math.max(...dias.map((x) => x.s), 1);
+  const grafico = $('#estatisticas-grafico');
+  grafico.setAttribute('aria-label', 'Tempo assistido por dia: ' + dias.map((x) =>
+    x.d.toLocaleDateString('pt-BR', { weekday: 'long' }) + ' ' + formatarHoras(x.s)).join(', '));
+  grafico.replaceChildren(...dias.map(({ d, s }, i) => {
+    const coluna = criar('div', 'estat-coluna');
+    const barra = criar('div', 'estat-barra');
+    barra.style.height = Math.max(s ? 4 : 0, (s / maximo) * 100) + '%';
+    if (i === 6) barra.classList.add('hoje');
+    const valor = criar('span', 'detalhe', s ? formatarHoras(s) : '');
+    const rotulo = criar('span', 'detalhe', i === 6 ? 'Hoje' : d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''));
+    const area = criar('div', 'estat-area');
+    area.append(barra);
+    coluna.append(valor, area, rotulo);
+    return coluna;
+  }));
+
+  // Mais assistidos
+  const top = [...est.porObra].filter(([, s]) => s >= 30).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  $('#estatisticas-top').replaceChildren(...top.map(([chave, s]) => {
+    const m = est.porId.get(chave);
+    const li = criar('li');
+    const nome = m ? m.titulo : chave.startsWith('_avulso') ? 'Vídeos avulsos' : 'Obra removida';
+    li.append(miniCapa(m), criar('span', 'nome-video', nome), criar('span', 'detalhe', formatarHoras(s)));
+    return li;
+  }));
+  if (!top.length) $('#estatisticas-top').append(criar('li', 'detalhe', 'Nada ainda.'));
+
+  // Biblioteca
+  const linhas = [
+    ...Object.entries(NOMES_TIPO).filter(([t]) => t !== 'hentai' || mostrandoHentai())
+      .map(([t, nome]) => [nome + (t === 'serie' ? 's' : t === 'hentai' ? '' : 's'), visiveis.filter((m) => m.tipo === t).length]),
+    ['Episódios marcados como vistos', visiveis.reduce((soma, m) => soma + (m.tipo === 'filme' ? 0 : m.episodioAtual ?? 0), 0)],
+    ['Concluídos', visiveis.filter((m) => m.status === 'concluido').length],
+  ];
+  $('#estatisticas-biblioteca').replaceChildren(...linhas.map(([rotulo, valor]) => {
+    const bloco = criar('div');
+    bloco.append(criar('dt', '', rotulo), criar('dd', '', String(valor)));
+    return bloco;
+  }));
+}
+
+async function abrirEstatisticas() {
+  enviarHistorico();
+  let historico;
+  try {
+    historico = await api('GET', '/api/historico');
+  } catch (err) {
+    notificar('Não foi possível carregar as estatísticas: ' + err.message);
+    return;
+  }
+  renderizarEstatisticas(historico);
+  if (!dialogoEstatisticas.open) dialogoEstatisticas.showModal();
+}
+$('#estatisticas-fechar').onclick = () => dialogoEstatisticas.close();
+
+// ---------- Ajuda de atalhos ----------
+
+const dialogoAtalhos = $('#atalhos');
+function abrirAtalhos() { if (!dialogoAtalhos.open) dialogoAtalhos.showModal(); }
+$('#atalhos-fechar').onclick = () => dialogoAtalhos.close();
 
 // ---------- Eventos ----------
+
+$('#btn-estatisticas').onclick = abrirEstatisticas;
+$('#btn-atalhos').onclick = abrirAtalhos;
 
 $('#btn-adicionar').onclick = () => abrirFormulario();
 $('#btn-galeria').onclick = abrirGaleria;
@@ -1513,18 +2272,12 @@ $('#tema').onclick = () => {
 };
 aplicarTema(ler('tema') === 'claro');
 
-function aplicarVisualizacao() {
-  lista.classList.toggle('modo-lista', modoLista);
-  const botao = $('#visualizacao');
-  botao.setAttribute('aria-pressed', String(modoLista));
-  botao.textContent = modoLista ? '▦ Grade' : '☷ Lista';
-}
-$('#visualizacao').onclick = () => {
-  modoLista = !modoLista;
-  guardar('lista', String(modoLista));
-  aplicarVisualizacao();
-};
-aplicarVisualizacao();
+$('#visualizacao').value = modoVisualizacao;
+$('#visualizacao').addEventListener('change', (evento) => {
+  modoVisualizacao = evento.target.value;
+  guardar('visualizacao', modoVisualizacao);
+  renderizar();
+});
 ordem.addEventListener('change', renderizar);
 
 $('#acao-vazio').onclick = () => {
@@ -1542,8 +2295,18 @@ document.addEventListener('keydown', (evento) => {
   if (evento.defaultPrevented || evento.ctrlKey || evento.altKey || evento.metaKey) return;
   if (evento.target.closest?.('input, select, textarea, [contenteditable]')) return;
   const tecla = evento.key.toLowerCase();
+  if (tecla === '?' && !evento.repeat) {
+    evento.preventDefault();
+    if (dialogoAtalhos.open) dialogoAtalhos.close(); else abrirAtalhos();
+    return;
+  }
+  if (dialogoAtalhos.open) return;
   if (player.open) {
+    if (tecla === 'c' && !evento.repeat) { evento.preventDefault(); mudarCinema(); return; }
     if (tocando?.escolhendo) return; // na lista de episódios, os atalhos do vídeo não valem
+    if (tecla === 's' && !evento.repeat) { evento.preventDefault(); pularAbertura(); return; }
+    if (tecla === 'n' && !evento.repeat) { evento.preventDefault(); tocar(tocando.indice + 1); return; }
+    if (tecla === 'p' && !evento.repeat) { evento.preventDefault(); tocar(tocando.indice - 1); return; }
     if (tecla === ' ' && !evento.target.closest?.('button, video')) {
       evento.preventDefault();
       if (video.paused) video.play().catch(() => {});
