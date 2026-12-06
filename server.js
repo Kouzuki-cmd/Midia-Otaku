@@ -527,12 +527,21 @@ async function listarVideosComCache(pastas) {
 // Vídeos que mudaram de pasta: se um arquivo de uma obra ou playlist sumiu, procura nas pastas de vídeos
 // um arquivo com o mesmo nome e atualiza o caminho. Só troca quando existe exatamente um arquivo com aquele nome.
 let ultimaProcuraMovidos = { chave: '', quando: 0 };
+function nomeGenerico(caminho) {
+  const nome = path.parse(caminho).name.toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(ep|eps|episode|episodio|episódio|epis|cap|capitulo|capítulo|parte|part|video|vídeo|final|s|e|v)\b/g, ' ')
+    .replace(/[^a-zà-ÿ]/g, '');
+  return nome.length < 3;
+}
 async function reencontrarMovidos() {
   const existe = (c) => { try { return fs.statSync(c).isFile(); } catch { return false; } };
+  // Vídeo de um HD externo desconectado não mudou de pasta: só não está acessível agora.
+  const sumiu = (c) => !existe(c) && pastaExiste(path.parse(c).root);
   const faltando = new Set();
-  for (const i of carregar()) for (const c of i.arquivos ?? []) if (!existe(c)) faltando.add(c);
+  for (const i of carregar()) for (const c of i.arquivos ?? []) if (sumiu(c)) faltando.add(c);
   for (const p of carregarPlaylists()) {
-    for (const it of p.itens) if (it.tipo === 'video' && !existe(it.caminho)) faltando.add(it.caminho);
+    for (const it of p.itens) if (it.tipo === 'video' && sumiu(it.caminho)) faltando.add(it.caminho);
   }
   if (!faltando.size) return {};
   // Se os mesmos arquivos continuam sumidos, não lê as pastas de novo a cada pedido.
@@ -549,10 +558,17 @@ async function reencontrarMovidos() {
     const nome = v.nome.toLowerCase();
     porNome.set(nome, porNome.has(nome) ? null : v.caminho); // nome repetido: não dá para saber qual é
   }
+  // Vídeos que já estão em uso no app são outros vídeos, não o que sumiu.
+  const emUso = new Set();
+  for (const i of carregar()) for (const c of i.arquivos ?? []) if (existe(c)) emUso.add(chaveCaminho(c));
   const movidos = {};
   for (const c of faltando) {
     const novo = porNome.get(path.basename(c).toLowerCase());
-    if (novo && existe(novo)) movidos[c] = novo;
+    if (!novo || !existe(novo) || emUso.has(chaveCaminho(novo))) continue;
+    // Nome genérico ("01.mkv", "Episódio 3.mp4"): só vale se a pasta também tiver o mesmo nome,
+    // senão um episódio poderia ir parar em outro anime.
+    if (nomeGenerico(c) && path.basename(path.dirname(c)).toLowerCase() !== path.basename(path.dirname(novo)).toLowerCase()) continue;
+    movidos[c] = novo;
   }
   if (!Object.keys(movidos).length) return movidos;
 

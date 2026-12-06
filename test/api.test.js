@@ -624,3 +624,22 @@ test('vídeos que mudaram de pasta são achados pelo nome e os caminhos atualiza
   await req('DELETE', `${BASE}/${obra.id}`);
   await req('DELETE', `${RAIZ}/api/playlists/${pl.id}`);
 });
+
+test('vídeo com nome genérico ou já usado não vai parar na obra errada', async () => {
+  const URL_R = `${RAIZ}/api/reencontrar-videos`;
+  const base = path.join(outraPasta, 'Genericos');
+  for (const p of ['Anime A', 'Anime B', 'Movido/Anime C', 'Outro Lugar']) fs.mkdirSync(path.join(base, p), { recursive: true });
+  const a = path.join(base, 'Anime A', '01.mkv');           // some; só existe um "01.mkv", mas em outro anime
+  const c = path.join(base, 'Anime C', 'Episódio 02.mkv');  // a pasta "Anime C" inteira foi movida: vale
+  const usado = path.join(base, 'Outro Lugar', 'Filme Especial.mp4'); // já pertence a outra obra
+  fs.writeFileSync(path.join(base, 'Anime B', '01.mkv'), 'xx');
+  fs.writeFileSync(path.join(base, 'Movido', 'Anime C', 'Episódio 02.mkv'), 'xx');
+  fs.writeFileSync(usado, 'xx');
+  const criar = async (titulo, arquivos) => (await req('POST', BASE, { titulo, tipo: 'anime', status: 'assistindo', arquivos })).corpo;
+  const obraB = await criar('B', [path.join(base, 'Anime B', '01.mkv'), usado]);
+  const obraA = await criar('A', [a, c, path.join(base, 'Sumiu', 'Filme Especial.mp4')]);
+
+  const r = await req('POST', URL_R);
+  assert.deepStrictEqual(r.corpo.movidos, { [c]: path.join(base, 'Movido', 'Anime C', 'Episódio 02.mkv') });
+  for (const o of [obraA, obraB]) await req('DELETE', `${BASE}/${o.id}`);
+});
